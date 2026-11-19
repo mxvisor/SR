@@ -40,6 +40,15 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
     int *ua_ebp_area_value, *ua_esp_area_value;
     Word_t ua_ebp_area_index, ua_esp_area_index;
 
+#if (OUTPUT_TYPE == OUT_LLASM)
+    // the target of a computed jump by an address of the original program is a procedure
+    if (SR_is_guest_address_target((uint32_t)(section[Entry].start + region->begin_ofs)))
+    {
+        output = section_output_list_FindEntryEqual(Entry, region->begin_ofs);
+        if (output != NULL) output->has_label = 1;
+    }
+#endif
+
     cur_ofs = region->end_ofs;
     finished = 0;
     last_instruction = 2;
@@ -122,7 +131,32 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
                 strcpy(&(newstr[1]), output->str);
                 free(output->str);
                 output->str = newstr;
+
+                if (!SR_PLATFORM_DOS && last_instruction > 0)
+                {
+                    // the commented out instruction ends the region: control flows on to the next one
+                    // (only SRW so far: in SR it changes the code of the DOS ports)
+                    char cLabel[32], *tail;
+                    size_t used = strlen(output->str);
+                    output_data *next_output = section_output_list_FindEntryEqual(Entry, cur_ofs + output->len + 1);
+
+                    if (next_output != NULL) next_output->has_label = 1;
+                    SR_get_label(cLabel, section[Entry].start + cur_ofs + output->len + 1);
+
+                    tail = (char *) realloc(output->str, used + strlen(cLabel) + 16);
+                    if (tail == NULL)
+                    {
+                        fprintf(stderr, "Error: not enough memory - %i - %i (0x%x)\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs));
+
+                        return 3;
+                    }
+
+                    sprintf(tail + used, "\ntcall %s\nendp\n", cLabel);
+                    output->str = tail;
+                }
             }
+
+            if (!SR_PLATFORM_DOS) last_instruction = 0;
         }
         else
         {
