@@ -85,7 +85,7 @@ void SR_disassemble_align_fixup(const fixup_data *fixup)
 int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, const extrn_data *extrn)
 {
     char cbuf[32];
-    char *ostr, *str1;
+    const char *ostr, *str1;
     intptr_t length1;
 
     ostr = ud_insn_asm(&ud_obj);
@@ -324,10 +324,10 @@ static int noret_is_conditional_jump(enum ud_mnemonic_code m)
     switch (m)
     {
     case UD_Ijcxz: case UD_Ijecxz: case UD_Ijrcxz:
-    case UD_Ijo: case UD_Ijno: case UD_Ijb: case UD_Ijnb: case UD_Ijz: case UD_Ijnz:
-    case UD_Ijbe: case UD_Ijnbe: case UD_Ijs: case UD_Ijns: case UD_Ijp: case UD_Ijnp:
-    case UD_Ijl: case UD_Ijnl: case UD_Ijle: case UD_Ijnle:
-    case UD_Ija: case UD_Ijae: case UD_Ijg: case UD_Ijge: case UD_Ijc: case UD_Ijnc:
+    case UD_Ijo: case UD_Ijno: case UD_Ijb: case UD_Ijz: case UD_Ijnz:
+    case UD_Ijbe: case UD_Ijs: case UD_Ijns: case UD_Ijp: case UD_Ijnp:
+    case UD_Ijl: case UD_Ijle:
+    case UD_Ija: case UD_Ijae: case UD_Ijg: case UD_Ijge:
     case UD_Iloop: case UD_Iloope: case UD_Iloopne:
         return 1;
     default:
@@ -659,25 +659,19 @@ int SR_disassemble_offset_dos(unsigned int Entry, uint_fast32_t offset)
             case UD_Ijo:
             case UD_Ijno:
             case UD_Ijb:
-            case UD_Ijnb:
             case UD_Ijz:
             case UD_Ijnz:
             case UD_Ijbe:
-            case UD_Ijnbe:
             case UD_Ijs:
             case UD_Ijns:
             case UD_Ijp:
             case UD_Ijnp:
             case UD_Ijl:
-            case UD_Ijnl:
             case UD_Ijle:
-            case UD_Ijnle:
             case UD_Ija:
             case UD_Ijae:
             case UD_Ijg:
             case UD_Ijge:
-            case UD_Ijc:
-            case UD_Ijnc:
                 if (fixup == NULL &&
                     ud_obj.operand[0].type == UD_OP_JIMM &&
                     (ud_obj.operand[0].size == 32 || ud_obj.operand[0].size == 8)
@@ -854,10 +848,7 @@ int SR_disassemble_offset_dos(unsigned int Entry, uint_fast32_t offset)
 
             case UD_Iloop:
             case UD_Iloope:
-            case UD_Iloopn:
             case UD_Iloopne:
-            case UD_Iloopnz:
-            case UD_Iloopz:
                 if (fixup == NULL &&
                     ud_obj.operand[0].type == UD_OP_JIMM &&
                     ud_obj.operand[0].size == 8
@@ -974,7 +965,7 @@ int SR_disassemble_offset_dos(unsigned int Entry, uint_fast32_t offset)
 #endif
                     }
                     else
-                    if (ud_obj.mnemonic == UD_Ifldlpi)
+                    if (ud_obj.mnemonic == UD_Ifldpi)
                     {
                         output->str = strdup("fldpi");
 #ifdef DISPLAY_DISASSEMBLY

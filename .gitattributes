@@ -11,5 +11,5 @@ midi-plugins/xcom12/src/dosbox_opl/** linguist-vendored
 midi-plugins/xcom12/src/munt-2.7.0/** linguist-vendored
 midi-plugins/xcom12/src/nuked_opl3/** linguist-vendored
 scaler-plugins/xbrz/** linguist-vendored
-SR/udis86-1.6/** linguist-vendored
+SR/udis86-1.7.2/** linguist-vendored
 SRW/udis86-1.7.2/** linguist-vendored

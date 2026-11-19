@@ -4161,16 +4161,10 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ijae:
         case UD_Ijb:
         case UD_Ijbe:
-        case UD_Ijc:
         case UD_Ijg:
         case UD_Ijge:
         case UD_Ijl:
         case UD_Ijle:
-        case UD_Ijnb:
-        case UD_Ijnbe:
-        case UD_Ijnc:
-        case UD_Ijnl:
-        case UD_Ijnle:
         case UD_Ijp:
         case UD_Ijnp:
         case UD_Ijns:
@@ -4210,17 +4204,13 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             break;
 
                         case UD_Ijb:
-                        case UD_Ijc:
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijae:
-                        case UD_Ijnb:
-                        case UD_Ijnc:
                             opt_flags = FL_INST_B;
                             break;
 
                         case UD_Ija:
-                        case UD_Ijnbe:
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijbe:
@@ -4231,12 +4221,10 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijge:
-                        case UD_Ijnl:
                             opt_flags = FL_INST_L;
                             break;
 
                         case UD_Ijg:
-                        case UD_Ijnle:
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijle:
@@ -4499,24 +4487,24 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             OUTPUT_STRING("and tmp1, eflags, PF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijp)?0:1;
                         }
-                        else if ((ud_obj.mnemonic == UD_Ijb) || (ud_obj.mnemonic == UD_Ijc) || (ud_obj.mnemonic == UD_Ijae) || (ud_obj.mnemonic == UD_Ijnb) || (ud_obj.mnemonic == UD_Ijnc))
+                        else if ((ud_obj.mnemonic == UD_Ijb) || (ud_obj.mnemonic == UD_Ijae))
                         {
                             OUTPUT_STRING("and tmp1, eflags, CF\n");
-                            jumpifzero = ((ud_obj.mnemonic == UD_Ijb) || (ud_obj.mnemonic == UD_Ijc))?0:1;
+                            jumpifzero = (ud_obj.mnemonic == UD_Ijb)?0:1;
                         }
-                        else if ((ud_obj.mnemonic == UD_Ijbe) || (ud_obj.mnemonic == UD_Ija) || (ud_obj.mnemonic == UD_Ijnbe))
+                        else if ((ud_obj.mnemonic == UD_Ijbe) || (ud_obj.mnemonic == UD_Ija))
                         {
                             OUTPUT_STRING("and tmp1, eflags, ZF | CF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijbe)?0:1;
                         }
-                        else if ((ud_obj.mnemonic == UD_Ijl) || (ud_obj.mnemonic == UD_Ijge) || (ud_obj.mnemonic == UD_Ijnl))
+                        else if ((ud_obj.mnemonic == UD_Ijl) || (ud_obj.mnemonic == UD_Ijge))
                         {
                             OUTPUT_STRING("lshr tmp1, eflags, OF_SHIFT - SF_SHIFT\n");
                             OUTPUT_STRING("xor tmp1, tmp1, eflags\n");
                             OUTPUT_STRING("and tmp1, tmp1, SF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijl)?0:1;
                         }
-                        else //if ((ud_obj.mnemonic == UD_Ijle) || (ud_obj.mnemonic == UD_Ijg) || (ud_obj.mnemonic == UD_Ijnle))
+                        else //if ((ud_obj.mnemonic == UD_Ijle) || (ud_obj.mnemonic == UD_Ijg))
                         {
                             OUTPUT_STRING("lshr tmp1, eflags, SF_SHIFT - ZF_SHIFT\n");
                             OUTPUT_STRING("lshr tmp2, eflags, OF_SHIFT - ZF_SHIFT\n");
@@ -4768,10 +4756,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             break;
         case UD_Iloop:
         case UD_Iloope:
-        case UD_Iloopn:
         case UD_Iloopne:
-        case UD_Iloopnz:
-        case UD_Iloopz:
             {
                 /* no flags affected */
 
@@ -4814,13 +4799,13 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 OUTPUT_STRING("sub ecx, ecx, 1\n");
 
-                if ((ud_obj.mnemonic == UD_Iloope) || (ud_obj.mnemonic == UD_Iloopz))
+                if (ud_obj.mnemonic == UD_Iloope)
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
                     OUTPUT_STRING("cmovz tmp1, tmp1, 0, ecx\n");
                     OUTPUT_PARAMSTRING("ctcallnz tmp1, %s\n", cAddress);
                 }
-                else if ((ud_obj.mnemonic == UD_Iloopne) || (ud_obj.mnemonic == UD_Iloopnz) || (ud_obj.mnemonic == UD_Iloopn))
+                else if (ud_obj.mnemonic == UD_Iloopne)
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
                     OUTPUT_STRING("cmovz tmp1, tmp1, ecx, 0\n");
@@ -6661,9 +6646,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             }
             break;
-        case UD_Isal:
-        case UD_Isar:
         case UD_Ishl:
+        case UD_Isar:
         case UD_Ishr:
             {
                 /* SF,ZF,PF,CF - modified, AF - undefined, OF - modified for 1-bit shifts, else undefined */
@@ -7183,14 +7167,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
-        case UD_Isetnb:
-        case UD_Isetnbe:
+        case UD_Isetae:
         case UD_Isetg:
         case UD_Isetge:
         case UD_Isetl:
         case UD_Isetle:
-        case UD_Isetnl:
-        case UD_Isetnle:
         case UD_Isetns:
         case UD_Isetnz:
         case UD_Isets:
@@ -7210,12 +7191,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     OUTPUT_STRING("and tmp1, eflags, SF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isets)?0:1;
                 }
-                else if ((ud_obj.mnemonic == UD_Isetb) || (ud_obj.mnemonic == UD_Isetnb))
+                else if ((ud_obj.mnemonic == UD_Isetb) || (ud_obj.mnemonic == UD_Isetae))
                 {
                     OUTPUT_STRING("and tmp1, eflags, CF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetb)?0:1;
                 }
-                else if ((ud_obj.mnemonic == UD_Isetbe) || (ud_obj.mnemonic == UD_Iseta) || (ud_obj.mnemonic == UD_Isetnbe))
+                else if ((ud_obj.mnemonic == UD_Isetbe) || (ud_obj.mnemonic == UD_Iseta))
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF | CF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetbe)?0:1;
@@ -7227,7 +7208,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     OUTPUT_STRING("and tmp1, tmp1, SF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetl)?0:1;
                 }
-                else //if ((ud_obj.mnemonic == UD_Isetle) || (ud_obj.mnemonic == UD_Isetg) || (ud_obj.mnemonic == UD_Isetnle))
+                else //if ((ud_obj.mnemonic == UD_Isetle) || (ud_obj.mnemonic == UD_Isetg))
                 {
                     OUTPUT_STRING("lshr tmp1, eflags, SF_SHIFT - ZF_SHIFT\n");
                     OUTPUT_STRING("lshr tmp2, eflags, OF_SHIFT - ZF_SHIFT\n");
@@ -7807,7 +7788,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
-        case UD_Ixlat:
         case UD_Ixlatb:
             {
                 /* no flags affected */

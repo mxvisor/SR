@@ -681,16 +681,10 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
         case UD_Ijae:
         case UD_Ijb:
         case UD_Ijbe:
-        case UD_Ijc:
         case UD_Ijg:
         case UD_Ijge:
         case UD_Ijl:
         case UD_Ijle:
-        case UD_Ijnb:
-        case UD_Ijnbe:
-        case UD_Ijnc:
-        case UD_Ijnl:
-        case UD_Ijnle:
         case UD_Ijp:
         case UD_Ijnp:
         case UD_Ijns:
@@ -792,10 +786,7 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
             break;
         case UD_Iloop:
         case UD_Iloope:
-        case UD_Iloopn:
         case UD_Iloopne:
-        case UD_Iloopnz:
-        case UD_Iloopz:
             /* no flags affected */
 
             OUTPUT_STRING("a32 ");
@@ -1450,9 +1441,8 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
             OUTPUT_STRING("SAHF");
 
             break;
-        case UD_Isal:
-        case UD_Isar:
         case UD_Ishl:
+        case UD_Isar:
         case UD_Ishr:
             /* SF,ZF,PF,CF - modified, AF - undefined, OF - modified for 1-bit shifts, else undefined */
 
@@ -1488,14 +1478,11 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
-        case UD_Isetnb:
-        case UD_Isetnbe:
+        case UD_Isetae:
         case UD_Isetg:
         case UD_Isetge:
         case UD_Isetl:
         case UD_Isetle:
-        case UD_Isetnl:
-        case UD_Isetnle:
         case UD_Isetns:
         case UD_Isetnz:
         case UD_Isets:
@@ -1574,7 +1561,6 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
             }
 
             break;
-        case UD_Ixlat:
         case UD_Ixlatb:
             /* no flags affected */
 

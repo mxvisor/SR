@@ -22,7 +22,7 @@
 
 import os
 
-udis86_path = './udis86-1.6/'
+udis86_path = './udis86-1.7.2/'
 
 # set help text
 vars = Variables('custom.py')
@@ -61,7 +61,7 @@ if env['CC'] == 'cl':
     if debug:
         env.Append(CCFLAGS = '/Zi /D__DEBUG__')
 else:
-    env.Append(CCFLAGS = '-O2 -Wall')
+    env.Append(CCFLAGS = '-O2 -Wall -DHAVE_STRING_H=1')
     if judy:
         env.Append(CCFLAGS = '-DUSE_JUDY')
     else:

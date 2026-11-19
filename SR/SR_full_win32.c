@@ -589,25 +589,19 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             case UD_Ijo:
             case UD_Ijno:
             case UD_Ijb:
-            case UD_Ijnb:
             case UD_Ijz:
             case UD_Ijnz:
             case UD_Ijbe:
-            case UD_Ijnbe:
             case UD_Ijs:
             case UD_Ijns:
             case UD_Ijp:
             case UD_Ijnp:
             case UD_Ijl:
-            case UD_Ijnl:
             case UD_Ijle:
-            case UD_Ijnle:
             case UD_Ija:
             case UD_Ijae:
             case UD_Ijg:
             case UD_Ijge:
-            case UD_Ijc:
-            case UD_Ijnc:
             #if (OUTPUT_TYPE == OUT_LLASM)
                 cur_cjump_length = decoded_length;
 
@@ -814,10 +808,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 
             case UD_Iloop:
             case UD_Iloope:
-            case UD_Iloopn:
             case UD_Iloopne:
-            case UD_Iloopnz:
-            case UD_Iloopz:
             #if (OUTPUT_TYPE == OUT_LLASM)
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
@@ -1080,19 +1071,16 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             case UD_Iseto:
             case UD_Isetno:
             case UD_Isetb:
-            case UD_Isetnb:
+            case UD_Isetae:
             case UD_Isetz:
             case UD_Isetnz:
             case UD_Isetbe:
-            case UD_Isetnbe:
             case UD_Isets:
             case UD_Isetns:
             case UD_Isetp:
             case UD_Isetnp:
             case UD_Isetl:
-            case UD_Isetnl:
             case UD_Isetle:
-            case UD_Isetnle:
             case UD_Iseta:
             case UD_Isetge:
             case UD_Isetg:
@@ -1352,7 +1340,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 #endif
                     }
                     else
-                    if (ud_obj.mnemonic == UD_Ifldlpi)
+                    if (ud_obj.mnemonic == UD_Ifldpi)
                     {
                         output->str = strdup("fldpi");
 #ifdef DISPLAY_DISASSEMBLY

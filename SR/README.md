@@ -6,7 +6,7 @@ This utility takes an original DOS executable and information about the original
 
 The generated assembler version requires additional files to compile and run. The non-specific files are in the *x86-support*, *arm-support*, *llasm-support* and *x64-support* subdirectories.
 
-The utility uses files from modified [udis86](http://udis86.sourceforge.net/ "Udis86 Disassembler Library for x86 / x86-64") library (version 1.6) -- the modified source is in the *udis86-1.6* subdirectory.
+The utility uses files from [udis86](http://udis86.sourceforge.net/ "Udis86 Disassembler Library for x86 / x86-64") library (version 1.7.2) -- the source is in the *udis86-1.7.2* subdirectory.
 
 The utility can be built using [scons](http://scons.org/ "SCons: A software construction tool") -- the result is an executable file *SR.exe*.
 

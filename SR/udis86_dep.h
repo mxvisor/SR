@@ -28,7 +28,7 @@
 #include <udis86.h>
 #include "SR_defs.h"
 
-#define MAX_MNEMONICS (UD_Inone + 1)
+#define MAX_MNEMONICS (UD_MAX_MNEMONIC_CODE)
 
 #if defined(DEFINE_VARIABLES)
 	#define EXTERNAL_VARIABLE

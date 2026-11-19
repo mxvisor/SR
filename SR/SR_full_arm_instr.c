@@ -4452,16 +4452,10 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
         case UD_Ijae:
         case UD_Ijb:
         case UD_Ijbe:
-        case UD_Ijc:
         case UD_Ijg:
         case UD_Ijge:
         case UD_Ijl:
         case UD_Ijle:
-        case UD_Ijnb:
-        case UD_Ijnbe:
-        case UD_Ijnc:
-        case UD_Ijnl:
-        case UD_Ijnle:
         case UD_Ijns:
         case UD_Ijnz:
         case UD_Ijs:
@@ -4472,19 +4466,17 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
                 char *instr;
 
                 if (ud_obj.mnemonic == UD_Ijb) instr = "blo";
-                else if (ud_obj.mnemonic == UD_Ijc) instr = "bcc";
-                else if (ud_obj.mnemonic == UD_Ijae || ud_obj.mnemonic == UD_Ijnb) instr = "bhs";
-                else if (ud_obj.mnemonic == UD_Ijnc) instr = "bcs";
+                else if (ud_obj.mnemonic == UD_Ijae) instr = "bhs";
                 else if (ud_obj.mnemonic == UD_Ijbe) instr = "bls";
-                else if (ud_obj.mnemonic == UD_Ija || ud_obj.mnemonic == UD_Ijnbe) instr = "bhi";
-                else if (ud_obj.mnemonic == UD_Ijg || ud_obj.mnemonic == UD_Ijnle) instr = "bgt";
+                else if (ud_obj.mnemonic == UD_Ija) instr = "bhi";
+                else if (ud_obj.mnemonic == UD_Ijg) instr = "bgt";
                 else if (ud_obj.mnemonic == UD_Ijl) instr = "blt";
                 else if (ud_obj.mnemonic == UD_Ijle) instr = "ble";
                 else if (ud_obj.mnemonic == UD_Ijz) instr = "beq";
                 else if (ud_obj.mnemonic == UD_Ijnz) instr = "bne";
                 else if (ud_obj.mnemonic == UD_Ijs) instr = "bmi";
                 else if (ud_obj.mnemonic == UD_Ijns) instr = "bpl";
-                else /*if (ud_obj.mnemonic == UD_Ijge || ud_obj.mnemonic == UD_Ijnl)*/ instr = "bge";
+                else /*if (ud_obj.mnemonic == UD_Ijge)*/ instr = "bge";
 
                 if (fixup[0] == NULL &&
                     ud_obj.operand[0].type == UD_OP_JIMM &&
@@ -4792,7 +4784,7 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
             break;
         case UD_Iloop:
         case UD_Iloope:
-        case UD_Iloopnz:
+        case UD_Iloopne:
             {
                 /* no flags affected */
 
@@ -4838,7 +4830,7 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
                     OUTPUT_STRING("subne ecx, ecx, #1\n");
                     OUTPUT_PARAMSTRING("bne %s_after_loop\n", cLabel);
                 }
-                else if (ud_obj.mnemonic == UD_Iloopnz)
+                else if (ud_obj.mnemonic == UD_Iloopne)
                 {
                     OUTPUT_STRING("subeq ecx, ecx, #1\n");
                     OUTPUT_PARAMSTRING("beq %s_after_loop\n", cLabel);
@@ -6936,9 +6928,8 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
 
             }
             break;
-        case UD_Isal:
-        case UD_Isar:
         case UD_Ishl:
+        case UD_Isar:
         case UD_Ishr:
             {
                 /* SF,ZF,PF,CF - modified, AF - undefined, OF - modified for 1-bit shifts, else undefined */
@@ -7323,14 +7314,11 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
-        case UD_Isetnb:
-        case UD_Isetnbe:
+        case UD_Isetae:
         case UD_Isetg:
         case UD_Isetge:
         case UD_Isetl:
         case UD_Isetle:
-        case UD_Isetnl:
-        case UD_Isetnle:
         case UD_Isetnz:
         case UD_Isetz:
             {
@@ -7339,15 +7327,15 @@ int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint
                 char *cond;
 
                 if (ud_obj.mnemonic == UD_Isetb) cond = "lo";
-                else if (ud_obj.mnemonic == UD_Isetnb) cond = "hs";
+                else if (ud_obj.mnemonic == UD_Isetae) cond = "hs";
                 else if (ud_obj.mnemonic == UD_Isetbe) cond = "ls";
-                else if (ud_obj.mnemonic == UD_Iseta || ud_obj.mnemonic == UD_Isetnbe) cond = "hi";
-                else if (ud_obj.mnemonic == UD_Isetg || ud_obj.mnemonic == UD_Isetnle) cond = "gt";
+                else if (ud_obj.mnemonic == UD_Iseta) cond = "hi";
+                else if (ud_obj.mnemonic == UD_Isetg) cond = "gt";
                 else if (ud_obj.mnemonic == UD_Isetl) cond = "lt";
                 else if (ud_obj.mnemonic == UD_Isetle) cond = "le";
                 else if (ud_obj.mnemonic == UD_Isetz) cond = "eq";
                 else if (ud_obj.mnemonic == UD_Isetnz) cond = "ne";
-                else /*if (ud_obj.mnemonic == UD_Isetge || ud_obj.mnemonic == UD_Isetnl)*/ cond = "ge";
+                else /*if (ud_obj.mnemonic == UD_Isetge)*/ cond = "ge";
 
                 if (ud_obj.operand[0].type == UD_OP_REG)
                 {

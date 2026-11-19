@@ -458,12 +458,12 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
             case UD_Ijmp:
                 falls = 0;
                 // fallthrough
-            case UD_Ijo: case UD_Ijno: case UD_Ijb: case UD_Ijnb: case UD_Ijz: case UD_Ijnz:
-            case UD_Ijbe: case UD_Ijnbe: case UD_Ijs: case UD_Ijns: case UD_Ijp: case UD_Ijnp:
-            case UD_Ijl: case UD_Ijnl: case UD_Ijle: case UD_Ijnle: case UD_Ija: case UD_Ijae:
-            case UD_Ijg: case UD_Ijge: case UD_Ijc: case UD_Ijnc:
+            case UD_Ijo: case UD_Ijno: case UD_Ijb: case UD_Ijz: case UD_Ijnz:
+            case UD_Ijbe: case UD_Ijs: case UD_Ijns: case UD_Ijp: case UD_Ijnp:
+            case UD_Ijl: case UD_Ijle: case UD_Ija: case UD_Ijae:
+            case UD_Ijg: case UD_Ijge:
             case UD_Ijcxz: case UD_Ijecxz: case UD_Ijrcxz:
-            case UD_Iloop: case UD_Iloope: case UD_Iloopne: case UD_Iloopnz: case UD_Iloopz:
+            case UD_Iloop: case UD_Iloope: case UD_Iloopne:
                 if (ud_obj.operand[0].type == UD_OP_JIMM)
                 {
                     uint_fast32_t address;
