@@ -59,6 +59,8 @@ EXTERNAL_VARIABLE char *data_to_code_fixups_name;
 EXTERNAL_VARIABLE int list_handlers;
 EXTERNAL_VARIABLE char *handlers_name;
 
+EXTERNAL_VARIABLE int add_tracing_to_code;
+
 EXTERNAL_VARIABLE int esp_dword_aligned;
 EXTERNAL_VARIABLE int SR_llasm_dry_run;                 // llasm regions are only analysed: the output is left unchanged
 EXTERNAL_VARIABLE uint_fast32_t SR_llasm_region_leftover;   // flags a dry-run region needs from before its start
@@ -72,6 +74,9 @@ EXTERNAL_VARIABLE uint_fast32_t int_stub_section;
 EXTERNAL_VARIABLE uint_fast32_t int_stub_offset;
 EXTERNAL_VARIABLE int int_stub_used;                    // an instruction takes its address: the output has sr_int_stub
 EXTERNAL_VARIABLE char global_prefix[64];               // global_prefix (SR.cfg): put before every global name (alias) of the output
+
+EXTERNAL_VARIABLE Pvoid_t import_list;
+
 EXTERNAL_VARIABLE int self_modifying_code;              // self_modifying_code (SR.cfg): the program writes operands of its instructions, which live in data (smc_<address>)
 EXTERNAL_VARIABLE smc_data *smc_list;                   // the instructions it writes into, sorted by section and offset
 EXTERNAL_VARIABLE uint_fast32_t smc_count;
@@ -91,8 +96,12 @@ int SR_get_section_reladr(uint_fast32_t Address, uint_fast32_t *SecNum, uint_fas
 void SR_get_label(char *cbuf, uint_fast32_t Address);
 
 int SR_LoadFile(const char *fname);
+int SRW_LoadFile(const char *fname);
 
 int SR_LoadSCI(void);
+int SR_is_guest_address_jump(uint32_t address);
+int SR_is_guest_address_base(uint32_t address);
+int SR_is_guest_address_target(uint32_t address);
 
 int SR_initial_disassembly(void);
 int SR_apply_fixup_info(void);
@@ -106,13 +115,14 @@ output_data *SR_disassemble_offset_init_output(unsigned int SecNum, uint_fast32_
 
 void SR_disassemble_add_address(unsigned int Entry, uint32_t address);
 void SR_disassemble_align_fixup(const fixup_data *fixup);
-int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, const extrn_data *extrn);
-int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, const extrn_data *extrn, int Entry, uint_fast32_t offset, int decoded_length);
+int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, extrn_data *extrn);
+int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, extrn_data *extrn, int Entry, uint_fast32_t offset, int decoded_length);
 int SR_disassemble_find_noret(uint_fast32_t address);
 
 extrn_data *SR_disassemble_find_proc(unsigned int Entry, uint_fast32_t address);
 
 int SR_disassemble_offset_dos(unsigned int Entry, uint_fast32_t offset);
+int SR_disassemble_offset_windows(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_region_arm(unsigned int Entry, region_data *region);
 int SR_disassemble_region_llasm(unsigned int Entry, region_data *region);

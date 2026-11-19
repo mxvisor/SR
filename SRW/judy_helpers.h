@@ -136,6 +136,24 @@ static INLINE void section_entry_list_Free(unsigned int SecNum)
 }
 
 
+/* _chk_list */
+static INLINE void section_chk_list_Insert(unsigned int SecNum, Word_t Index)
+{
+    int Rc_int;
+
+    J1S(Rc_int, section[SecNum]._chk_list, Index);
+}
+
+void section_chk_list_ForEach(unsigned int SecNum, void (*proc)(Word_t Index, void *data), void *data);
+
+static INLINE void section_chk_list_Free(unsigned int SecNum)
+{
+    Word_t Rc_word;
+
+    J1FA(Rc_word, section[SecNum]._chk_list);
+}
+
+
 /* label_list */
 static INLINE int *section_label_list_Insert(unsigned int SecNum, Word_t Index)
 {

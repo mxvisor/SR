@@ -50,6 +50,7 @@ void OSet_Set(void **PSet, Word_t Index);
 void OSet_Unset(void **PSet, Word_t Index);
 void OSet_Free(void **PSet);
 int OSet_First0(void **PSet, Word_t *FoundIndex);
+void OSet_ForEach(void **PSet, void (*proc)(Word_t value, void *data), void *data);
 
 void USet_Set(void **PSet, Word_t Index);
 int USet_Test(void **PSet, Word_t Index);
@@ -126,6 +127,23 @@ static INLINE void section_entry_list_Delete(unsigned int SecNum, Word_t Index)
 static INLINE void section_entry_list_Free(unsigned int SecNum)
 {
     OSet_Free(&section[SecNum].entry_list);
+}
+
+
+/* _chk_list */
+static INLINE void section_chk_list_Insert(unsigned int SecNum, Word_t Index)
+{
+    OSet_Set(&section[SecNum]._chk_list, Index);
+}
+
+static INLINE void section_chk_list_ForEach(unsigned int SecNum, void (*proc)(Word_t Index, void *data), void *data)
+{
+    OSet_ForEach(&section[SecNum]._chk_list, proc, data);
+}
+
+static INLINE void section_chk_list_Free(unsigned int SecNum)
+{
+    OSet_Free(&section[SecNum]._chk_list);
 }
 
 

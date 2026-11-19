@@ -255,6 +255,20 @@ static INLINE void section_alias_list_ForEach(unsigned int SecNum, void (*proc)(
 void section_alias_list_Free(unsigned int SecNum);
 
 
+/* ignored_list */
+static INLINE int *section_ignored_list_Insert(unsigned int SecNum, Word_t Index)
+{
+    return (int *)OMap_Ins(&section[SecNum].ignored_list, Index);
+}
+
+void section_ignored_list_ForEach(unsigned int SecNum, void (*proc)(Word_t Index, int Value, void *data), void *data);
+
+static INLINE void section_ignored_list_Free(unsigned int SecNum)
+{
+    OMap_Free(&section[SecNum].ignored_list);
+}
+
+
 /* replace_list */
 replace_data *section_replace_list_Insert(unsigned int SecNum, Word_t Index, const char *instr, unsigned int instr_len, int instr_empty);
 
@@ -475,6 +489,57 @@ static INLINE region_data *section_region_list_FindEntryLower(unsigned int SecNu
 }*/
 
 void section_region_list_Free(unsigned int SecNum);
+
+
+/* export_list */
+export_data *section_export_list_Insert(unsigned int SecNum, Word_t Index, uint_fast32_t ordinal, const char *name);
+
+static INLINE export_data *section_export_list_FindEntryEqual1(unsigned int SecNum, Word_t Index)
+{
+    export_data **export_value;
+
+    export_value = (export_data **)OMap_Get(&section[SecNum].export_list, Index);
+
+    return (export_value)?*export_value:NULL;
+}
+
+static INLINE export_data *section_export_list_FindEntryEqual2(unsigned int SecNum, Word_t Index, uint_fast32_t ordinal)
+{
+    export_data **export_value, *export1;
+
+    export_value = (export_data **)OMap_Get(&section[SecNum].export_list, Index);
+
+    if (export_value == NULL) return NULL;
+
+    export1 = *export_value;
+
+    while ((export1 != NULL) && (export1->ordinal != ordinal))
+    {
+        export1 = export1->next;
+    };
+
+    return export1;
+}
+
+static INLINE void section_export_list_ForEach(unsigned int SecNum, void (*proc)(export_data *export1, void *data), void *data)
+{
+    OMap_ForEach(&section[SecNum].export_list, (void (*)(Word_t, void *))proc, data);
+}
+
+void section_export_list_Delete(unsigned int SecNum, Word_t Index);
+
+void section_export_list_Free(unsigned int SecNum);
+
+
+/* import_list */
+import_data *import_list_Insert(Word_t Index);
+
+static INLINE void import_list_ForEach(void (*proc)(import_data *import, void *data), void *data)
+{
+    OMap_ForEach(&import_list, (void (*)(Word_t, void *))proc, data);
+}
+
+void import_list_Free(void);
 
 #ifdef __cplusplus
 }

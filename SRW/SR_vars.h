@@ -46,6 +46,9 @@ EXTERNAL_VARIABLE uint8_t *SR_CodeBase;                 // allocated data
 EXTERNAL_VARIABLE uint_fast32_t EIPObjectNum;           // initial section
 EXTERNAL_VARIABLE uint_fast32_t EIP;                    // initial offset
 
+EXTERNAL_VARIABLE uint_fast32_t ESPObjectNum;           // initial stack section
+EXTERNAL_VARIABLE uint_fast32_t ESP;                    // initial stack offset
+
 EXTERNAL_VARIABLE ud_t ud_obj;                          // udis86 object
 
 EXTERNAL_VARIABLE int list_invalid_code_fixups;
@@ -53,6 +56,8 @@ EXTERNAL_VARIABLE char *invalid_code_fixups_name;
 
 EXTERNAL_VARIABLE int list_data_to_code_fixups;
 EXTERNAL_VARIABLE char *data_to_code_fixups_name;
+EXTERNAL_VARIABLE int list_handlers;
+EXTERNAL_VARIABLE char *handlers_name;
 
 EXTERNAL_VARIABLE int add_tracing_to_code;
 
@@ -60,6 +65,15 @@ EXTERNAL_VARIABLE int esp_dword_aligned;
 EXTERNAL_VARIABLE int SR_llasm_dry_run;                 // llasm regions are only analysed: the output is left unchanged
 EXTERNAL_VARIABLE uint_fast32_t SR_llasm_region_leftover;   // flags a dry-run region needs from before its start
 EXTERNAL_VARIABLE int ebp_dword_aligned;
+EXTERNAL_VARIABLE int code_writable;                    // the program writes into its code sections
+EXTERNAL_VARIABLE uint32_t code_object_mask;            // objects (bit = object number - 1) that hold code although the LE header does not mark them executable
+EXTERNAL_VARIABLE int exact_push16;                     // exact_push16 (SR.cfg): a 16-bit push/pop moves esp by 2, not by 4
+EXTERNAL_VARIABLE int int_stub_table;                   // int_stub_table (SR.cfg): look for a table of the 256 stubs `int N / ret`
+EXTERNAL_VARIABLE int int_stub_found;                   // the table is there: int_stub_section, int_stub_offset
+EXTERNAL_VARIABLE uint_fast32_t int_stub_section;
+EXTERNAL_VARIABLE uint_fast32_t int_stub_offset;
+EXTERNAL_VARIABLE int int_stub_used;                    // an instruction takes its address: the output has sr_int_stub
+EXTERNAL_VARIABLE char global_prefix[64];               // global_prefix (SR.cfg): put before every global name (alias) of the output
 
 EXTERNAL_VARIABLE Pvoid_t import_list;
 
@@ -81,6 +95,7 @@ int SR_get_section_reladr(uint_fast32_t Address, uint_fast32_t *SecNum, uint_fas
 
 void SR_get_label(char *cbuf, uint_fast32_t Address);
 
+int SR_LoadFile(const char *fname);
 int SRW_LoadFile(const char *fname);
 
 int SR_LoadSCI(void);
@@ -106,11 +121,14 @@ int SR_disassemble_find_noret(uint_fast32_t address);
 
 extrn_data *SR_disassemble_find_proc(unsigned int Entry, uint_fast32_t address);
 
+int SR_disassemble_offset_dos(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_offset_windows(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset);
+int SR_disassemble_region_arm(unsigned int Entry, region_data *region);
 int SR_disassemble_region_llasm(unsigned int Entry, region_data *region);
 int SR_disassemble_region_x64(unsigned int Entry, region_data *region);
 
+int SR_disassemble_arm_instruction(unsigned int Entry, output_data *output, uint_fast32_t flags_to_write, uint_fast32_t *pflags_write, uint_fast32_t *pflags_read);
 int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, uint_fast32_t flags_to_write, uint_fast32_t *pflags_write, uint_fast32_t *pflags_read, int *plast_instruction);
 int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, region_data *region);
 

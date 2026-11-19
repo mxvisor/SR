@@ -82,7 +82,7 @@ void SR_disassemble_align_fixup(const fixup_data *fixup)
     }
 }
 
-int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, const extrn_data *extrn)
+int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, extrn_data *extrn)
 {
     char cbuf[32];
     const char *ostr, *str1;
@@ -121,7 +121,7 @@ int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t 
     return 0;
 }
 
-int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, const extrn_data *extrn, int Entry, uint_fast32_t offset, int decoded_length)
+int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, extrn_data *extrn, int Entry, uint_fast32_t offset, int decoded_length)
 {
     char cbuf[32];
     const char *str1, *str2;

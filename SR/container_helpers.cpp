@@ -432,6 +432,8 @@ extrn_data *section_extrn_list_Insert(unsigned int SecNum, Word_t Index, const c
         free(*extrn_value);
     }
 
+    extrn->is_import = 0;
+    extrn->is_used = 0;
     extrn->altaction = (altaction)?strdup(altaction):nullptr;
 
     *extrn_value = extrn;
@@ -498,6 +500,20 @@ void section_alias_list_Free(unsigned int SecNum)
 {
     OMap_ForEach(&section[SecNum].alias_list, section_alias_list_FreeCallback, nullptr);
     OMap_Free(&section[SecNum].alias_list);
+}
+
+
+/* ignored_list */
+void section_ignored_list_ForEach(unsigned int SecNum, void (*proc)(Word_t Index, int Value, void *data), void *data)
+{
+    auto OMap = static_cast<std::map<Word_t,Word_t> *>(section[SecNum].ignored_list);
+
+    if (UNLIKELY_COND(OMap == nullptr)) UNLIKELY_ATTR return;
+
+    for (auto iter = OMap->begin(); iter != OMap->end(); iter++)
+    {
+        proc(iter->first, static_cast<int>(iter->second), data);
+    }
 }
 
 
@@ -813,6 +829,152 @@ void section_region_list_Free(unsigned int SecNum)
 {
     OMap_ForEach(&section[SecNum].region_list, section_region_list_FreeCallback, nullptr);
     OMap_Free(&section[SecNum].region_list);
+}
+
+
+/* export_list */
+export_data *section_export_list_Insert(unsigned int SecNum, Word_t Index, uint_fast32_t ordinal, const char *name)
+{
+    export_data *export1, **export_value, *last;
+
+    export1 = static_cast<export_data *>(malloc(sizeof(export_data) + ((name)?strlen(name):0)));
+    if (export1 == nullptr) return nullptr;
+
+    export1->ofs = static_cast<uint_fast32_t>(Index);
+    export1->ordinal = ordinal;
+    export1->next = nullptr;
+    export1->internal = nullptr;
+    if (name)
+    {
+        strcpy(export1->name, name);
+    }
+    else
+    {
+        export1->name[0] = 0;
+    }
+
+    export_value = reinterpret_cast<export_data **>(OMap_Ins(&section[SecNum].export_list, Index));
+    if (export_value == nullptr)
+    {
+        free(export1);
+        return nullptr;
+    }
+
+    if (*export_value != nullptr)
+    {
+        last = *export_value;
+        while (last->next != nullptr)
+        {
+            last = last->next;
+        };
+
+        last->next = export1;
+
+        return export1;
+    }
+    else
+    {
+        *export_value = export1;
+
+        return export1;
+    }
+}
+
+void section_export_list_Delete(unsigned int SecNum, Word_t Index)
+{
+    export_data *export1, **export_value, *next;
+
+    export_value = reinterpret_cast<export_data **>(OMap_Get(&section[SecNum].export_list, Index));
+
+    if (export_value != NULL)
+    {
+        export1 = *export_value;
+        while (export1 != NULL)
+        {
+            if (export1->internal != NULL)
+            {
+                free(export1->internal);
+            }
+            next = export1->next;
+            free(export1);
+            export1 = next;
+        };
+
+        OMap_Del(&section[SecNum].export_list, Index);
+    }
+}
+
+static void section_export_list_FreeCallback(Word_t value, void *data)
+{
+    export_data *export1 = reinterpret_cast<export_data *>(value);
+    export_data *next;
+
+    do
+    {
+        if (export1->internal != nullptr)
+        {
+            free(export1->internal);
+        }
+        next = export1->next;
+        free(export1);
+        export1 = next;
+    } while (export1 != nullptr);
+}
+
+void section_export_list_Free(unsigned int SecNum)
+{
+    OMap_ForEach(&section[SecNum].export_list, section_export_list_FreeCallback, nullptr);
+    OMap_Free(&section[SecNum].export_list);
+}
+
+
+/* import_list */
+import_data *import_list_Insert(Word_t Index)
+{
+    import_data *import, **import_value;
+
+    import_value = reinterpret_cast<import_data **>(OMap_Ins(&import_list, Index));
+    if (import_value == nullptr)
+    {
+        return nullptr;
+    }
+
+    import = *import_value;
+    if (import == nullptr)
+    {
+        import = static_cast<import_data *>(malloc(sizeof(import_data)));
+        if (import == nullptr) return nullptr;
+
+        *import_value = import;
+
+        import->DllName = nullptr;
+        import->ProcAdrName = nullptr;
+        import->ProcName = nullptr;
+    }
+
+    import->num = static_cast<uint_fast32_t>(Index);
+
+    return import;
+}
+
+static void import_list_FreeCallback(Word_t value, void *data)
+{
+    import_data *import = reinterpret_cast<import_data *>(value);
+
+    if (import != nullptr)
+    {
+        if (import->ProcAdrName != nullptr)
+        {
+            free(import->ProcAdrName);
+        }
+        free(import);
+    }
+}
+
+void import_list_Free(void)
+{
+    OMap_ForEach(&import_list, import_list_FreeCallback, nullptr);
+    OMap_Free(&import_list);
 }
 
 #endif

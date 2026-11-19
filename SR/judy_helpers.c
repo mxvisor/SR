@@ -68,6 +68,8 @@ extrn_data *section_extrn_list_Insert(unsigned int SecNum, Word_t Index, const c
         free(*extrn_value);
     }
 
+    extrn->is_import = 0;
+    extrn->is_used = 0;
     extrn->altaction = (altaction)?strdup(altaction):NULL;
 
     *extrn_value = extrn;
@@ -165,6 +167,23 @@ void section_alias_list_Free(unsigned int SecNum)
     section_alias_list_ForEach(SecNum, section_alias_list_FreeCallback, NULL);
 
     JLFA(Rc_word, section[SecNum].alias_list);
+}
+
+
+/* ignored_list */
+void section_ignored_list_ForEach(unsigned int SecNum, void (*proc)(Word_t Index, int Value, void *data), void *data)
+{
+    int *Value;
+    Word_t search_index;
+
+    search_index = 0;
+    JLF(Value, section[SecNum].ignored_list, search_index);
+    while (Value != NULL)
+    {
+        proc(search_index, *Value, data);
+
+        JLN(Value, section[SecNum].ignored_list, search_index);
+    }
 }
 
 
@@ -552,6 +571,193 @@ void section_region_list_Free(unsigned int SecNum)
     }
 
     JLFA(Rc_word, section[SecNum].region_list);
+}
+
+
+/* export_list */
+export_data *section_export_list_Insert(unsigned int SecNum, Word_t Index, uint_fast32_t ordinal, const char *name)
+{
+    export_data *export, **export_value, *last;
+
+    export = (export_data *)malloc(sizeof(export_data) + ((name)?strlen(name):0));
+    if (export == NULL) return NULL;
+
+    export->ofs = (uint_fast32_t)Index;
+    export->ordinal = ordinal;
+    export->next = NULL;
+    export->internal = NULL;
+    if (name)
+    {
+        strcpy(export->name, name);
+    }
+    else
+    {
+        export->name[0] = 0;
+    }
+
+    JLI(export_value, section[SecNum].export_list, Index);
+    if ((export_value == PJERR) || (export_value == NULL))
+    {
+        free(export);
+        return NULL;
+    }
+
+    if (*export_value != NULL)
+    {
+        last = *export_value;
+        while (last->next != NULL)
+        {
+            last = last->next;
+        };
+
+        last->next = export;
+
+        return export;
+    }
+    else
+    {
+        *export_value = export;
+
+        return export;
+    }
+}
+
+void section_export_list_ForEach(unsigned int SecNum, void (*proc)(export_data *export, void *data), void *data)
+{
+    export_data **export_value, *export;
+    Word_t search_index;
+
+    search_index = 0;
+    JLF(export_value, section[SecNum].export_list, search_index);
+    while (export_value != NULL)
+    {
+        proc(*export_value, data);
+
+        export = *export_value;
+        while (export->next != NULL)
+        {
+            export = export->next;
+            proc(export, data);
+        };
+
+        JLN(export_value, section[SecNum].export_list, search_index);
+    }
+}
+
+void section_export_list_Delete(unsigned int SecNum, Word_t Index)
+{
+    export_data *export, **export_value, *next;
+    int Rc_int;
+
+    JLG(export_value, section[SecNum].export_list, Index);
+
+    if (export_value != NULL)
+    {
+        export = *export_value;
+        while (export != NULL)
+        {
+            if (export->internal != NULL)
+            {
+                free(export->internal);
+            }
+            next = export->next;
+            free(export);
+            export = next;
+        };
+
+        JLD(Rc_int, section[SecNum].export_list, Index);
+    }
+}
+
+static void section_export_list_FreeCallback(export_data *export, void *data)
+{
+    export_data *next;
+
+    do
+    {
+        if (export->internal != NULL)
+        {
+            free(export->internal);
+        }
+        next = export->next;
+        free(export);
+        export = next;
+    } while (export != NULL);
+}
+
+void section_export_list_Free(unsigned int SecNum)
+{
+    Word_t Rc_word;
+
+    section_export_list_ForEach(SecNum, section_export_list_FreeCallback, NULL);
+
+    JLFA(Rc_word, section[SecNum].export_list);
+}
+
+
+/* import_list */
+import_data *import_list_Insert(Word_t Index)
+{
+    import_data *import, **import_value;
+
+    JLI(import_value, import_list, Index);
+    if ((import_value == PJERR) || (import_value == NULL))
+    {
+        return NULL;
+    }
+
+    import = *import_value;
+    if (import == NULL)
+    {
+        import = (import_data *)malloc(sizeof(import_data));
+        if (import == NULL) return NULL;
+
+        *import_value = import;
+
+        import->DllName = NULL;
+        import->ProcAdrName = NULL;
+        import->ProcName = NULL;
+    }
+
+    import->num = (uint_fast32_t)Index;
+
+    return import;
+}
+
+void import_list_ForEach(void (*proc)(import_data *import, void *data), void *data)
+{
+    import_data **import_value;
+    Word_t search_index;
+
+    search_index = 0;
+    JLF(import_value, import_list, search_index);
+    while (import_value != NULL)
+    {
+        proc(*import_value, data);
+
+        JLN(import_value, import_list, search_index);
+    }
+}
+
+static void import_list_FreeCallback(import_data *import, void *data)
+{
+    if (import != NULL)
+    {
+        if (import->ProcAdrName != NULL)
+        {
+            free(import->ProcAdrName);
+        }
+        free(import);
+    }
+}
+
+void import_list_Free(void)
+{
+    Word_t Rc_word;
+
+    import_list_ForEach(import_list_FreeCallback, NULL);
+
+    JLFA(Rc_word, import_list);
 }
 
 #endif
