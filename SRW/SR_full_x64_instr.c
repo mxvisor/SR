@@ -88,7 +88,7 @@ static int SR_disassemble_fixup_operand(unsigned int Entry, const char *ostr, fi
             {
                 memcpy(tmpbuf, &(section[Entry].adr[offset]), decoded_length + 4);
                 fixupofs = (uint32_t *) &(tmpbuf[fixup->sofs - offset]);
-                *fixupofs = ~(*fixupofs);
+                *fixupofs = (*fixupofs - fixup->tofs) + ~fixup->tofs;
                 tmpfixup = *fixup;
                 tmpfixup.tofs = ~tmpfixup.tofs;
 
@@ -237,6 +237,26 @@ static int SR_replace_stack_register(char *cResult, const char *cOrigOutput, enu
 
     strcpy(cResult, cOrigOutput + src_offset);
     return 1;
+}
+
+static const char *SR_skip_action(const char *cOrigOutput)
+{
+    if (cOrigOutput[0] == 'A' &&
+        cOrigOutput[1] == 'C' &&
+        cOrigOutput[2] == 'T' &&
+        cOrigOutput[3] == 'I' &&
+        cOrigOutput[4] == 'O' &&
+        cOrigOutput[5] == 'N' &&
+        cOrigOutput[6] == '_'
+    )
+    {
+        const char *cr = strchr(cOrigOutput, '\n');
+        return (cr != NULL) ? cr + 1 : cOrigOutput;
+    }
+    else
+    {
+        return cOrigOutput;
+    }
 }
 
 static int SR_merge_push_pop(enum ud_mnemonic_code mnemonic, enum ud_type *base_reg, int max_regs, unsigned int Entry, output_data *output, region_data *region)
@@ -450,14 +470,19 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
                             copy_call = 1;
                         }
                     }
-                    else if ((output->str[0] == 'c') && (output->str[1] == 'a') && (output->str[2] == 'l') && (output->str[3] == 'l') && (output->str[4] == ' '))
+                    else
                     {
-                        copy_call = 1;
+                        const char *call_str;
+                        call_str = SR_skip_action(output->str);
+                        if ((call_str[0] == 'c') && (call_str[1] == 'a') && (call_str[2] == 'l') && (call_str[3] == 'l') && (call_str[4] == ' '))
+                        {
+                            copy_call = 1;
+                        }
                     }
 
                     if (copy_call)
                     {
-                        if (!SR_replace_stack_register(pOutput, output->str, COPY_ALWAYS))
+                        if (!SR_replace_stack_register(pOutput, SR_skip_action(output->str), COPY_ALWAYS))
                         {
                             fprintf(stderr, "Error: stack variable replacement - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
                             return 7;
@@ -656,16 +681,10 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
         case UD_Ijae:
         case UD_Ijb:
         case UD_Ijbe:
-        //case UD_Ijc:
         case UD_Ijg:
         case UD_Ijge:
         case UD_Ijl:
         case UD_Ijle:
-        //case UD_Ijnb:
-        //case UD_Ijnbe:
-        //case UD_Ijnc:
-        //case UD_Ijnl:
-        //case UD_Ijnle:
         case UD_Ijp:
         case UD_Ijnp:
         case UD_Ijns:
@@ -767,14 +786,11 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
             break;
         case UD_Iloop:
         case UD_Iloope:
-        //case UD_Iloopn:
         case UD_Iloopne:
-        //case UD_Iloopnz:
-        //case UD_Iloopz:
             /* no flags affected */
 
             OUTPUT_STRING("a32 ");
-            OUTPUT_STRING(output->str);
+            OUTPUT_STRING(SR_skip_action(output->str));
 
             break;
         case UD_Ilds:
@@ -1425,9 +1441,8 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
             OUTPUT_STRING("SAHF");
 
             break;
-        //case UD_Isal:
-        case UD_Isar:
         case UD_Ishl:
+        case UD_Isar:
         case UD_Ishr:
             /* SF,ZF,PF,CF - modified, AF - undefined, OF - modified for 1-bit shifts, else undefined */
 
@@ -1463,14 +1478,11 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
-        //case UD_Isetnb:
-        //case UD_Isetnbe:
+        case UD_Isetae:
         case UD_Isetg:
         case UD_Isetge:
         case UD_Isetl:
         case UD_Isetle:
-        //case UD_Isetnl:
-        //case UD_Isetnle:
         case UD_Isetns:
         case UD_Isetnz:
         case UD_Isets:
@@ -1641,6 +1653,7 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
     if (cOutput[0] != 0)
     {
         char *newstr, *pos;
+        const char *action_str;
 
         newstr = (char *) malloc(strlen(cOutput) + strlen(output->str) + 3);
         if (newstr == NULL)
@@ -1650,15 +1663,44 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
             return 3;
         }
 
-        newstr[0] = ';';
-        strcpy(&(newstr[1]), output->str);
-
-        pos = strchr(newstr, '\n');
-        while (pos != NULL)
+        action_str = SR_skip_action(output->str);
+        if (action_str == output->str)
         {
-            *pos = ';';
+            newstr[0] = ';';
+            strcpy(&(newstr[1]), output->str);
+            pos = strchr(newstr, '\n');
+        }
+        else
+        {
+            int action_len;
 
-            pos = strchr(pos, '\n');
+            action_len = (uintptr_t)action_str - (uintptr_t)output->str;
+            memcpy(newstr, output->str, action_len);
+            newstr[action_len] = ';';
+            strcpy(&(newstr[action_len + 1]), action_str);
+            pos = strchr(newstr + action_len, '\n');
+        }
+
+        if (pos == NULL)
+        {
+            if (newstr[1] != 0)
+            {
+                pos = newstr + strlen(newstr) - 1;
+                while (*pos == ' ')
+                {
+                    *pos = 0;
+                    pos--;
+                }
+            }
+        }
+        else
+        {
+            while (pos != NULL)
+            {
+                *pos = ';';
+
+                pos = strchr(pos, '\n');
+            }
         }
 
         if (cOutput[0] != '\n' || cOutput[1] != 0)
