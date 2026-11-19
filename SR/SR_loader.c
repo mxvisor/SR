@@ -297,7 +297,7 @@ static void unload_file(memory_file *mem_file)
 }
 
 
-#if ((OUTPUT_TYPE != OUT_ORIG) && (OUTPUT_TYPE != OUT_DOS))
+#if ((OUTPUT_TYPE != OUT_ORIG) && (OUTPUT_TYPE != OUT_NATIVE))
 static int LoadBssBorder(void)
 {
     char buf[8192];
@@ -651,7 +651,7 @@ int SR_LoadFile(const char *fname)
 		}
 	}
 
-#if ((OUTPUT_TYPE != OUT_ORIG) && (OUTPUT_TYPE != OUT_DOS))
+#if ((OUTPUT_TYPE != OUT_ORIG) && (OUTPUT_TYPE != OUT_NATIVE))
     // try to split uninitialized data into bss section
     if (LoadBssBorder())
     {

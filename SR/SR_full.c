@@ -88,7 +88,7 @@ output_data *SR_disassemble_offset_init_output(unsigned int SecNum, uint_fast32_
 
 /* ************************************************************************** */
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_disassemble_replace_instructions(replace_data *item, void *data)
 {
     output_data *output;
@@ -1026,7 +1026,7 @@ int SR_full_disassembly(void)
 #if (OUTPUT_TYPE != OUT_ORIG)
     uint_fast32_t offset;
 #endif
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     replace_data *replace;
 #endif
 #if ((OUTPUT_TYPE == OUT_ARM_LINUX) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
@@ -1044,7 +1044,7 @@ int SR_full_disassembly(void)
 #endif
 
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     replace = section_replace_list_FindEntryEqualOrLower(ESPObjectNum, ESP - 1);
     if ((replace == NULL) || (replace->ofs + replace->length < ESP))
     {
@@ -1086,7 +1086,7 @@ int SR_full_disassembly(void)
 #endif
                 section_entry_list_Delete(index, entry_index);
 
-#if (OUTPUT_TYPE == OUT_DOS)
+#if (OUTPUT_TYPE == OUT_NATIVE)
                 ret = SR_disassemble_offset_dos(index, offset);
 #endif
 #if ((OUTPUT_TYPE == OUT_X86) || (OUTPUT_TYPE == OUT_ARM_LINUX) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))

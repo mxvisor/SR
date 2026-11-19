@@ -217,7 +217,7 @@ static int SR_LoadSCI_fixup_do_not_interpret_as_code(FILE *file)
     return 0;
 }
 
-#if (OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_NATIVE)
 static int SR_LoadSCI_external_procedures(FILE *file)
 {
     char buf[8192];
@@ -545,7 +545,7 @@ int SR_LoadSCI(void)
     const static char noret_procedures[] = "noret_procedures.sci";
     const static char code16_areas[] = "code16_areas.sci";
     const static char fixup_do_not_interpret_as_code[] = "fixup_do_not_interpret_as_code.sci";
-#if (OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_NATIVE)
     const static char external_procedures[] = "external_procedures.sci";
     const static char global_aliases[] = "global_aliases.sci";
     const static char instruction_replacements[] = "instruction_replacements.sci";
@@ -625,7 +625,7 @@ int SR_LoadSCI(void)
     }
 
 
-#if (OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_NATIVE)
     f = fopen(external_procedures, "rt");
     if (f != NULL)
     {

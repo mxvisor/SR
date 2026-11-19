@@ -40,7 +40,7 @@ typedef struct _Entry_Proc_ {
 } Entry_Proc;
 
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS && OUTPUT_TYPE != OUT_LLASM)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE && OUTPUT_TYPE != OUT_LLASM)
 static void SR_write_output_alias_global(alias_data *item, void *data)
 {
 #define DATA ((Entry_FILE *) data)
@@ -89,7 +89,7 @@ static void SR_write_output_line(output_data *item, void *data)
         if ( (item->ofs == 0) ||
              ((item->has_label != 0) && (item->ofs < section[DATA->Entry].size)) )
         {
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
             alias_data *alias;
 
             alias = section_alias_list_FindEntryEqual(DATA->Entry, item->ofs);
@@ -169,7 +169,7 @@ static void SR_write_output_line(output_data *item, void *data)
 #undef DATA
 }
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
 static void SR_write_output_import_obj(import_data *item, void *data)
 {
 #define DATA ((Entry_FILE *) data)
@@ -257,7 +257,7 @@ static void SR_write_output_export_def(export_data *item, void *data)
 }
 #endif
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_write_mark_data_imports(fixup_data *item, void *data)
 {
     extrn_data *extrn;
@@ -300,7 +300,7 @@ static void SR_write_output_import(import_data *item, void *data)
 {
 #define DATA ((Entry_FILE *) data)
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     // is import used ?
 
     Entry_Proc EP;
@@ -334,7 +334,7 @@ static void SR_write_output_export(export_data *item, void *data)
 
 #define DATA ((Entry_FILE *) data)
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     if (item->name[0] != 0)
     {
         alias_data *alias;
@@ -472,7 +472,7 @@ int SR_write_output(const char *fname)
     int first_data, first_code;
 #endif
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
     {
         char *fobjname, *dotptr;
 
@@ -567,17 +567,17 @@ int SR_write_output(const char *fname)
 #else
 #if (OUTPUT_TYPE == OUT_X64)
     fprintf(EF.fout, "%s\n", "%include \"x64inc.inc\"");
-#elif (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#elif (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     fprintf(EF.fout, "%s\n", "%include \"x86inc.inc\"");
 #endif
     fprintf(EF.fout, "%s\n", "%include \"misc.inc\"");
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     fprintf(EF.fout, "%s\n", "%include \"extern.inc\"");
     //fprintf(EF.fout, "%s\n", "%include \"macros.inc\"");
 #endif
 #endif
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
     {
         char cbuf[32];
 
@@ -594,7 +594,7 @@ int SR_write_output(const char *fname)
 #endif
 
     fprintf(EF.fout, "\n");
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
         section_fixup_list_ForEach(EF.Entry, &SR_write_mark_data_imports, (void *)(uintptr_t) EF.Entry);
@@ -617,7 +617,7 @@ int SR_write_output(const char *fname)
     {
         switch (section[EF.Entry].type)
         {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
             case ST_CODE:
                 fprintf(EF.fout, "\nsection %s code align=16 use32\n", section[EF.Entry].name);
                 break;
@@ -816,7 +816,7 @@ int SR_write_output(const char *fname)
             //fprintf(EF.fout, "%s\n", ".endif");
     #else
             //fprintf(EF.fout, "%s\n", "%ifdef DEBUG");
-        #if (OUTPUT_TYPE == OUT_WINDOWS)
+        #if (OUTPUT_TYPE == OUT_NATIVE)
             //fprintf(EF.fout, "%s\n", "%include \"code_window.inc\"");
         #endif
         #if (OUTPUT_TYPE == OUT_X86)

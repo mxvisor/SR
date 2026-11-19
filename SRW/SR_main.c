@@ -301,7 +301,7 @@ int main (int argc, char *argv[])
 
 #if (OUTPUT_TYPE == OUT_ORIG)
 	fprintf(stderr, "Output type: Original\n");
-#elif (OUTPUT_TYPE == OUT_WINDOWS)
+#elif (OUTPUT_TYPE == OUT_NATIVE)
 	fprintf(stderr, "Output type: Windows version\n");
 #elif (OUTPUT_TYPE == OUT_X86)
 	fprintf(stderr, "Output type: X86 version(s)\n");

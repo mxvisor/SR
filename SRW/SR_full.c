@@ -88,7 +88,7 @@ output_data *SR_disassemble_offset_init_output(unsigned int SecNum, uint_fast32_
 
 /* ************************************************************************** */
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_disassemble_ignore_instructions(Word_t Index, int Value, void *data)
 {
 #define DATA ((unsigned int)(uintptr_t) data)
@@ -814,7 +814,7 @@ int SR_full_disassembly(void)
 #endif
 
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     for (index = 0; index < num_sections; index++)
     {
         section_ignored_list_ForEach(index, &SR_disassemble_ignore_instructions, (void *)(uintptr_t) index);
@@ -848,7 +848,7 @@ int SR_full_disassembly(void)
 #endif
                 section_entry_list_Delete(index, entry_index);
 
-#if (OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_NATIVE)
                 ret = SR_disassemble_offset_windows(index, offset);
 #endif
 #if ((OUTPUT_TYPE == OUT_X86) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))

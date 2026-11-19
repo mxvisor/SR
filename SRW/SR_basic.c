@@ -50,7 +50,7 @@ int SR_initial_disassembly(void)
             else
             {
                 if ( (section[Entry].type == ST_UDATA)
-//#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+//#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
 //                  || (ofs >= section[Entry].size_in_file)
 //#endif
                 )
@@ -81,7 +81,7 @@ void SR_get_label(char *cbuf, uint_fast32_t Address)
     sprintf(cbuf, "loc_%X", (unsigned int)Address);
 }
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 {
     output_data *output;
@@ -109,7 +109,7 @@ static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 static void SR_apply_fixup_export_init(export_data *item, void *data)
 {
     output_data *output;
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     bound_data *bound;
 #endif
 
@@ -124,7 +124,7 @@ static void SR_apply_fixup_export_init(export_data *item, void *data)
     if (section[DATA].type == ST_CODE)
     {
         section_entry_list_Insert(DATA, item->ofs);
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
         bound = section_bound_list_Insert(DATA, item->ofs);
         if (bound != NULL) bound->begin = 1;
 #endif
@@ -190,7 +190,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 
     if (item->type != FT_SEGMENT && item->type != FT_IMAGEBASE)
     {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
         extrn = NULL;
 #else
         if (item->type == FT_16BITOFS)
@@ -237,7 +237,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     }
     else
     {
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
         if (item->type == FT_SEGMENT) return;
 #endif
         extrn = NULL;
@@ -496,7 +496,7 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_WINDOWS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
     output_data *output;
 
     output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);
@@ -511,7 +511,7 @@ int SR_apply_fixup_info(void)
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_WINDOWS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
         section_alias_list_ForEach(EF.Entry, &SR_apply_fixup_alias_init, (void *)(uintptr_t) EF.Entry);
 #endif
 

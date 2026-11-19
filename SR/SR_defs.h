@@ -26,6 +26,7 @@
 #define _SR_DEFS_H_INCLUDED_
 
 #include <stdint.h>
+#include "SR_platform.h"
 #if defined(USE_JUDY)
     #if defined(_MSC_VER)
         #define JU_WIN
@@ -39,14 +40,13 @@
 #define MAX_SECTIONS 32
 
 #define OUT_ORIG 0
-#define OUT_DOS 1
+#define OUT_NATIVE 1     // the output of the platform itself: DOS (SR) or Windows (SRW)
 #define OUT_X86 2
 #define OUT_ARM_LINUX 4
 #define OUT_LLASM 7
 #define OUT_X64 8
 
 #define OUTPUT_TYPE  OUT_X86
-
 
 #if (OUTPUT_TYPE != OUT_ORIG)
     //#define _CHK_HACK 1
@@ -94,16 +94,22 @@ typedef enum _section_type_ {
     ST_CODE  = 0,
     ST_DATA  = 1,
     ST_STACK = 2,
-    ST_UDATA = 3
+    ST_UDATA = 3,
+    ST_IDATA = 4,
+    ST_RSRC  = 5,
+    ST_RELOC = 6,
+    ST_RDATA = 7,
+    ST_EDATA = 8
 } section_type;
 
 typedef enum _fixup_type_ {
-    FT_NORMAL   = 0,
-    FT_SELFREL  = 1,
-    FT_SEGMENT  = 2,
-    FT_16BITOFS = 3,
-    FT_SEGOFS32 = 4,
-    FT_SEGOFS16 = 5
+    FT_NORMAL    = 0,
+    FT_SELFREL   = 1,
+    FT_SEGMENT   = 2,
+    FT_16BITOFS  = 3,
+    FT_SEGOFS32  = 4,
+    FT_IMAGEBASE = 5,   // the image base (PE, SRW)
+    FT_SEGOFS16  = 6    // a 16-bit segment and offset (LE, SR)
 } fixup_type;
 
 
@@ -125,6 +131,8 @@ typedef struct _output_data_ {
 
 typedef struct _extrn_data_ {
     uint_fast32_t ofs;          // procedure offset
+    int           is_import;    // is extern an import?
+    int           is_used;      // is extern used?
     char          *altaction;   // alternative action
     char          proc[1];      // external procedure name
 } extrn_data, alias_data;
@@ -156,10 +164,19 @@ typedef struct _smc_data_ {
     uint_fast32_t written;      // its bytes the program writes (bit = byte offset in the instruction)
 } smc_data;
 
+typedef struct _export_data_ {
+    uint_fast32_t ofs;          // export offset
+    uint_fast32_t ordinal;      // export ordinal
+    struct _export_data_ *next; // next export with the same offset
+    char          *internal;    // export internal name (undecorated)
+    char          name[1];      // export name
+} export_data;
+
 typedef struct _section_data_ {
     uint_fast32_t size;         // section size
     uint_fast32_t size_in_file; // section size stored in file
     uint_fast32_t start;        // section relocation base address
+    uint_fast32_t virtaddr;     // section virtual address
     uint8_t       *adr;         // section address in memory
     uint_fast32_t flags;        // section flags
     Pvoid_t fixup_list;         // list of fixups for section
@@ -170,6 +187,7 @@ typedef struct _section_data_ {
     Pvoid_t noret_list;         // list of noret procedures for section
     Pvoid_t extrn_list;         // list of external procedures for section
     Pvoid_t alias_list;         // list of global aliases for section
+    Pvoid_t ignored_list;       // list of ignored areas
     Pvoid_t replace_list;       // list of instruction replacements for section
     Pvoid_t _chk_list;          // list of procedures with _chk check for section
     Pvoid_t bound_list;         // list of bounds for section
@@ -179,8 +197,16 @@ typedef struct _section_data_ {
     Pvoid_t code16_list;        // list of 16-bit code areas
     Pvoid_t ua_ebp_list;        // list of unaligned ebp areas
     Pvoid_t ua_esp_list;        // list of unaligned esp areas
+    Pvoid_t export_list;        // list of exports for section
     section_type type;          // section type: 0 - code, 1 - data, 2 - stack, 3 - uninitialized data
     char name[12];              // section name
 } section_data;
+
+typedef struct _import_data_ {
+    uint_fast32_t num;              // import number
+    const char    *DllName;         // import dll name
+    char          *ProcAdrName;     // import procedure address name
+    const char    *ProcName;        // import procedure name
+} import_data;
 
 #endif

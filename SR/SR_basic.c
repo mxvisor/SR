@@ -50,7 +50,7 @@ int SR_initial_disassembly(void)
             else
             {
                 if ( (section[Entry].type == ST_UDATA)
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_DOS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
                   || (ofs >= section[Entry].size_in_file)
 #endif
                 )
@@ -89,7 +89,7 @@ void SR_get_label(char *cbuf, uint_fast32_t Address)
     sprintf(cbuf, "loc_%X", (unsigned int) Address);
 }
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_DOS)
+#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 {
     output_data *output;
@@ -171,7 +171,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 
     if (item->type != FT_SEGMENT)
     {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_DOS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
         extrn = NULL;
 #else
         if (item->type == FT_16BITOFS)
@@ -219,7 +219,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     }
     else
     {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_DOS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
         extrn = NULL;
         sec = item->tsec;
         ofs = item->tofs;
@@ -468,7 +468,7 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_DOS)
+#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
     output_data *output;
 
     output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);

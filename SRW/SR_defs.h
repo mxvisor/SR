@@ -26,6 +26,7 @@
 #define _SR_DEFS_H_INCLUDED_
 
 #include <stdint.h>
+#include "SR_platform.h"
 #if defined(USE_JUDY)
     #if defined(_MSC_VER)
         #define JU_WIN
@@ -39,7 +40,7 @@
 #define MAX_SECTIONS 32
 
 #define OUT_ORIG 0
-#define OUT_WINDOWS 1
+#define OUT_NATIVE 1     // the output of the platform itself: DOS (SR) or Windows (SRW)
 #define OUT_X86 2
 #define OUT_ARM_LINUX 4
 #define OUT_LLASM 7
@@ -47,7 +48,15 @@
 
 #define OUTPUT_TYPE  OUT_X86
 
-#if (OUTPUT_TYPE == OUT_LLASM)
+#if (OUTPUT_TYPE != OUT_ORIG)
+    //#define _CHK_HACK 1
+    #undef _CHK_HACK
+#endif
+
+#if (OUTPUT_TYPE == OUT_ARM_LINUX)
+    //#define EMULATE_FPU 0
+    #define EMULATE_FPU 1
+#elif (OUTPUT_TYPE == OUT_LLASM)
     #define EMULATE_FPU 1
 #endif
 
@@ -99,7 +108,8 @@ typedef enum _fixup_type_ {
     FT_SEGMENT   = 2,
     FT_16BITOFS  = 3,
     FT_SEGOFS32  = 4,
-    FT_IMAGEBASE = 5
+    FT_IMAGEBASE = 5,   // the image base (PE, SRW)
+    FT_SEGOFS16  = 6    // a 16-bit segment and offset (LE, SR)
 } fixup_type;
 
 
@@ -179,6 +189,7 @@ typedef struct _section_data_ {
     Pvoid_t alias_list;         // list of global aliases for section
     Pvoid_t ignored_list;       // list of ignored areas
     Pvoid_t replace_list;       // list of instruction replacements for section
+    Pvoid_t _chk_list;          // list of procedures with _chk check for section
     Pvoid_t bound_list;         // list of bounds for section
     Pvoid_t region_list;        // list of code regions for section
     Pvoid_t nocode_list;        // list of invalid code entries for section
@@ -188,7 +199,6 @@ typedef struct _section_data_ {
     Pvoid_t ua_esp_list;        // list of unaligned esp areas
     Pvoid_t export_list;        // list of exports for section
     section_type type;          // section type: 0 - code, 1 - data, 2 - stack, 3 - uninitialized data
-//    int edata;                  // contains export data
     char name[12];              // section name
 } section_data;
 
