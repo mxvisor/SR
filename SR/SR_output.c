@@ -42,6 +42,14 @@ typedef struct _Entry_Proc_ {
 
 
 
+// another section starts at the end of section Entry
+static int SR_section_starts_at_end(uint_fast32_t Entry)
+{
+    uint_fast32_t sec, reladr;
+
+    return SR_get_section_reladr(section[Entry].start + section[Entry].size, &sec, &reladr) && (sec != Entry);
+}
+
 static void SR_write_output_line(output_data *item, void *data)
 {
     char cbuf[16];
@@ -61,11 +69,11 @@ static void SR_write_output_line(output_data *item, void *data)
         }
 
         // a label that lies exactly at the end of a section belongs to the
-        // section that follows it (e.g. a bss label at the split of .data),
-        // so the Windows line does not emit it here as well; the DOS line
-        // keeps it (an LE object's end, where no section starts)
+        // section that starts there, if one does (e.g. a bss label at the split
+        // of .data), and is not emitted here as well; at an end where no section
+        // starts (an LE object's end) it is emitted
         if ( (item->ofs == 0) ||
-             ((item->has_label != 0) && (SR_PLATFORM_DOS || (item->ofs < section[DATA->Entry].size))) )
+             ((item->has_label != 0) && ((item->ofs < section[DATA->Entry].size) || !SR_section_starts_at_end(DATA->Entry))) )
         {
             alias_data *alias;
 
