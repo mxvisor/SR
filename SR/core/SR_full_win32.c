@@ -1419,6 +1419,19 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 
                         fixuplen8 = (fixup->type == FT_NORMAL || fixup->type == FT_SELFREL || fixup->type == FT_IMAGEBASE)?32:16;
 
+                        // a selector in the low half of mov r32, imm32 (the flat selector, as mov r32, ds gets it)
+                        if (fixup->type == FT_SEGMENT &&
+                            ud_obj.mnemonic == UD_Imov &&
+                            ud_obj.operand[0].type == UD_OP_REG &&
+                            ud_obj.operand[0].base >= UD_R_EAX &&
+                            ud_obj.operand[0].base <= UD_R_EDI &&
+                            ud_obj.operand[1].type == UD_OP_IMM &&
+                            ud_obj.operand[1].size == 32 &&
+                            fixup->sofs == offset + decoded_length - 4)
+                        {
+                            fixuplen8 = 32;
+                        }
+
                         if (((ud_obj.operand[0].type == UD_OP_IMM && ud_obj.operand[0].size == fixuplen8) || ud_obj.operand[0].type == UD_OP_MEM) ||
                             ((ud_obj.operand[1].type == UD_OP_IMM && ud_obj.operand[1].size == fixuplen8) || ud_obj.operand[1].type == UD_OP_MEM))
                         {
