@@ -7121,10 +7121,10 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                     }
                 }
-                // rcl m,1: the DOS line computes OF with RCL1_ON_TMP1 (also for m8), the Windows line
-                // from the two top bits of the operand
-                else if (ud_obj.operand[0].type == UD_OP_MEM && SR_PLATFORM_DOS &&
-                         (ud_obj.operand[1].type == UD_OP_CONST || (ud_obj.operand[1].type == UD_OP_IMM && SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) == 1)))
+                // rcl m,1 (or a count that is 1 modulo the operand size + 1)
+                else if (ud_obj.operand[0].type == UD_OP_MEM &&
+                         (ud_obj.operand[1].type == UD_OP_CONST ||
+                          (ud_obj.operand[1].type == UD_OP_IMM && ((SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % (ud_obj.operand[0].size + 1)) == 1)))
                 {
                     SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
                     if (ud_obj.operand[0].size == 32)
@@ -7144,64 +7144,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
                         RCL1_ON_TMP1(8, 0x80)
                         SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
-                    }
-                }
-                else if (ud_obj.operand[0].type == UD_OP_MEM && (ud_obj.operand[0].size == 32 || ud_obj.operand[0].size == 16))
-                {
-                    if (ud_obj.operand[1].type == UD_OP_CONST ||
-                        (ud_obj.operand[1].type == UD_OP_IMM && (SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % ((ud_obj.operand[0].size == 32) ? 32 : 17) == 1))
-                    {
-                        int msb;
-
-                        msb = ud_obj.operand[0].size - 1;
-
-                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
-
-                        if (ud_obj.operand[0].size == 32)
-                        {
-                            SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
-                        }
-                        else
-                        {
-                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
-                        }
-
-                        OUTPUT_STRING("and tmp3, eflags, CF\n");
-
-                        if (Tflags_to_write & (FL_CARRY | FL_OVERFLOW))
-                        {
-                            SR_disassemble_change_flags(pOutput, Tflags_to_write & (FL_CARRY | FL_OVERFLOW), 0, 0);
-                        }
-
-                        if (Tflags_to_write & FL_CARRY)
-                        {
-                            OUTPUT_PARAMSTRING("lshr tmp2, tmp1, %i - CF_SHIFT\n", msb);
-                            OUTPUT_STRING("and tmp2, tmp2, CF\n");
-                            OUTPUT_STRING("or eflags, eflags, tmp2\n");
-                        }
-
-                        if (Tflags_to_write & FL_OVERFLOW)
-                        {
-                            /* OF = MSB(result) XOR CF: the two top bits of the operand */
-                            OUTPUT_STRING("shl tmp2, tmp1, 1\n");
-                            OUTPUT_STRING("xor tmp2, tmp2, tmp1\n");
-                            OUTPUT_PARAMSTRING("lshr tmp2, tmp2, %i\n", msb);
-                            OUTPUT_STRING("and tmp2, tmp2, 1\n");
-                            OUTPUT_STRING("shl tmp2, tmp2, OF_SHIFT\n");
-                            OUTPUT_STRING("or eflags, eflags, tmp2\n");
-                        }
-
-                        OUTPUT_STRING("shl tmp1, tmp1, 1\n");
-                        OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
-
-                        if (ud_obj.operand[0].size == 32)
-                        {
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
-                        }
-                        else
-                        {
-                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
-                        }
                     }
                 }
 
