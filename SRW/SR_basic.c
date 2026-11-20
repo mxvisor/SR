@@ -35,7 +35,7 @@ typedef struct _Entry_FILE_ {
 
 int SR_initial_disassembly(void)
 {
-    uint_fast32_t Entry, ofs;
+    uint_fast32_t Entry, ofs, sec, reladr;
     output_data *output;
 
     for (Entry = 0; Entry < num_sections; Entry++)
@@ -67,6 +67,14 @@ int SR_initial_disassembly(void)
             output->type = OT_NONE;
             output->has_label = 1;
             output->len = (uint_fast32_t) -1;
+
+            // the address after the end belongs to another section when one starts there
+            // (e.g. the bss section split off by bssborder.csv): addresses resolve to it,
+            // and its first label would be written twice
+            if (SR_get_section_reladr(section[Entry].start + section[Entry].size, &sec, &reladr) && (sec != Entry))
+            {
+                output->has_label = 0;
+            }
         }
     }
 
@@ -75,7 +83,7 @@ int SR_initial_disassembly(void)
 
 void SR_get_label(char *cbuf, uint_fast32_t Address)
 {
-    sprintf(cbuf, "loc_%X", (unsigned int)Address);
+    sprintf(cbuf, "loc_%X", (unsigned int) Address);
 }
 
 static void SR_apply_fixup_alias_init(alias_data *item, void *data)
@@ -183,6 +191,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
         {
             return;
         }
+
         extrn = section_extrn_list_FindEntryEqual(item->tsec, item->tofs);
 
         label_value = section_label_list_FindEntryEqual(item->tsec, item->tofs);
@@ -443,6 +452,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
         }
         else
         {
+            // llasm takes no expression here, only a label with an optional constant offset
             if (((sec == item->tsec) && (ofs == item->tofs)) ||
                 extrn != NULL)
             {
@@ -467,6 +477,36 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
+    if (SR_PLATFORM_DOS)
+    {
+        replace_data *replace;
+        output_data *output;
+        bound_data *bound;
+
+        // insert program entry point into list of entries (forced for X86 output),
+        // unless it is inside a replaced area (e.g. library code replaced by nothing);
+        // it also needs a label and a region bound, as any other code address
+        replace = section_replace_list_FindEntryEqualOrLower(EIPObjectNum, EIP);
+        if ((replace == NULL) || (replace->ofs == EIP) || (replace->ofs + replace->length <= EIP))
+        {
+            output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);
+            if (output != NULL)
+            {
+                output->has_label = 1;
+            }
+
+            section_entry_list_Insert(EIPObjectNum, EIP);
+            bound = section_bound_list_Insert(EIPObjectNum, EIP);
+            if (bound != NULL) bound->begin = 1;
+
+            // the entry point is exported as start_ (c_start_), unless the
+            // source code information names it
+            if (section_alias_list_FindEntryEqual(EIPObjectNum, EIP) == NULL)
+            {
+                section_alias_list_Insert(EIPObjectNum, EIP, "start_");
+            }
+        }
+    }
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {

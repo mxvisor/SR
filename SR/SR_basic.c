@@ -109,13 +109,36 @@ static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 #undef DATA
 }
 
+static void SR_apply_fixup_export_init(export_data *item, void *data)
+{
+    output_data *output;
+    bound_data *bound;
+
+#define DATA ((uint_fast32_t)(uintptr_t) data)
+
+    output = section_output_list_FindEntryEqual(DATA, item->ofs);
+    if (output != NULL)
+    {
+        output->has_label = 1;
+    }
+
+    if (section[DATA].type == ST_CODE)
+    {
+        section_entry_list_Insert(DATA, item->ofs);
+        bound = section_bound_list_Insert(DATA, item->ofs);
+        if (bound != NULL) bound->begin = 1;
+    }
+
+#undef DATA
+}
+
 static void SR_apply_fixup_data_init(fixup_data *item, void *data)
 {
     output_data *output;
 
 #define DATA ((uint_fast32_t)(uintptr_t) data)
 
-    if (item->type == FT_NORMAL || item->type == FT_SELFREL)
+    if (item->type == FT_NORMAL || item->type == FT_SELFREL || item->type == FT_IMAGEBASE)
     {
         section_output_list_Delete(DATA, item->sofs + 3);
         section_output_list_Delete(DATA, item->sofs + 2);
@@ -125,16 +148,16 @@ static void SR_apply_fixup_data_init(fixup_data *item, void *data)
     output = section_output_list_FindEntryEqual(DATA, item->sofs);
     if (output != NULL)
     {
-        output->len = (item->type == FT_NORMAL || item->type == FT_SELFREL)?3:1;
+        output->len = (item->type == FT_NORMAL || item->type == FT_SELFREL || item->type == FT_IMAGEBASE)?3:1;
     }
 #undef DATA
 }
 
 static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 {
-    char cbuf[128];
-    char cbuf2[160];
-    char cbuf3[336];
+    char cbuf[256];
+    char cbuf2[288];
+    char cbuf3[592];
     output_data *output;
     fixup_data *fixup;
     uint_fast32_t sec, ofs;
@@ -162,7 +185,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     }
 
 
-    if (item->type != FT_SEGMENT)
+    if (item->type != FT_SEGMENT && item->type != FT_IMAGEBASE)
     {
         if (item->type == FT_16BITOFS)
         {
@@ -208,12 +231,16 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     }
     else
     {
-        return;
+        if (item->type == FT_SEGMENT) return;
+        extrn = NULL;
+        sec = item->tsec;
+        ofs = item->tofs;
     }
 
     // if target is not external procedure and
     // target section is code section and ...
     if (item->type != FT_SEGMENT &&
+        item->type != FT_IMAGEBASE &&
         extrn == NULL &&
         section[item->tsec].type == ST_CODE ) // code section
     {
@@ -328,6 +355,10 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     {
         sprintf(cbuf, "%s", section[item->tsec].name);
     }
+    else if (item->type == FT_IMAGEBASE)
+    {
+        sprintf(cbuf, "0x%x + imagebase1000 - 0x1000", (unsigned int)item->tofs);
+    }
     else if (extrn != NULL)
     {
         strcpy(cbuf, extrn->proc);
@@ -403,7 +434,18 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
         }
         else if (item->type == FT_SEGMENT || item->type == FT_16BITOFS)
         {
-            sprintf(cbuf3, "dseg%s", cbuf2);
+            // dseg/daddr take a single space-free expression (llasm splits
+            // param1 on the first space), so emit label+N rather than
+            // the parenthesized form used for call operands.
+            if (((sec == item->tsec) && (ofs == item->tofs)) ||
+                extrn != NULL)
+            {
+                sprintf(cbuf3, "dseg %s", cbuf);
+            }
+            else
+            {
+                sprintf(cbuf3, "dseg %s%+i", cbuf, (int)((section[item->tsec].start + item->tofs) - (section[sec].start + ofs)));
+            }
 
             output->str = strdup(cbuf3);
             output->type = OT_OFFSET;
@@ -435,41 +477,42 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
-    replace_data *replace;
-    output_data *output;
-    bound_data *bound;
-
-    // insert program entry point into list of entries (forced for X86 output),
-    // unless it is inside a replaced area (e.g. library code replaced by nothing);
-    // it also needs a label and a region bound, as any other code address
-    replace = section_replace_list_FindEntryEqualOrLower(EIPObjectNum, EIP);
-    if ((replace == NULL) || (replace->ofs == EIP) || (replace->ofs + replace->length <= EIP))
+    if (SR_PLATFORM_DOS)
     {
-        output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);
-        if (output != NULL)
-        {
-            output->has_label = 1;
-        }
+        replace_data *replace;
+        output_data *output;
+        bound_data *bound;
 
-        section_entry_list_Insert(EIPObjectNum, EIP);
-        bound = section_bound_list_Insert(EIPObjectNum, EIP);
-        if (bound != NULL) bound->begin = 1;
-
-        // the entry point is exported as start_ (c_start_), unless the
-        // source code information names it
-        if (section_alias_list_FindEntryEqual(EIPObjectNum, EIP) == NULL)
+        // insert program entry point into list of entries (forced for X86 output),
+        // unless it is inside a replaced area (e.g. library code replaced by nothing);
+        // it also needs a label and a region bound, as any other code address
+        replace = section_replace_list_FindEntryEqualOrLower(EIPObjectNum, EIP);
+        if ((replace == NULL) || (replace->ofs == EIP) || (replace->ofs + replace->length <= EIP))
         {
-            section_alias_list_Insert(EIPObjectNum, EIP, "start_");
+            output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);
+            if (output != NULL)
+            {
+                output->has_label = 1;
+            }
+
+            section_entry_list_Insert(EIPObjectNum, EIP);
+            bound = section_bound_list_Insert(EIPObjectNum, EIP);
+            if (bound != NULL) bound->begin = 1;
+
+            // the entry point is exported as start_ (c_start_), unless the
+            // source code information names it
+            if (section_alias_list_FindEntryEqual(EIPObjectNum, EIP) == NULL)
+            {
+                section_alias_list_Insert(EIPObjectNum, EIP, "start_");
+            }
         }
     }
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
         section_alias_list_ForEach(EF.Entry, &SR_apply_fixup_alias_init, (void *)(uintptr_t) EF.Entry);
-    }
 
-    for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
-    {
+        section_export_list_ForEach(EF.Entry, &SR_apply_fixup_export_init, (void *)(uintptr_t) EF.Entry);
         section_fixup_list_ForEach(EF.Entry, &SR_apply_fixup_data_init, (void *)(uintptr_t) EF.Entry);
     }
 
