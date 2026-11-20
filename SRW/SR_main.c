@@ -231,6 +231,21 @@ static void read_cfg(void)
                 self_modifying_code = 0;
             }
         }
+        else if ( strcasecmp(str, "action_macros") == 0 ) /* str equals "action_macros" */
+        {
+            /* The ACTION_* lines at calls and jumps (macros.llinc of the runtime:
+             * call SR_CheckTimer at calls and backward jumps), where a program
+             * that waits for a timer in a loop lets the runtime run its timer.
+             * By default yes for an LE (DOS), no for a PE. */
+            if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
+            {
+                action_macros = 1;
+            }
+            else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
+            {
+                action_macros = 0;
+            }
+        }
         else if ( strcasecmp(str, "exact_push16") == 0 ) /* str equals "exact_push16" */
         {
             /* A push or pop of a 16-bit operand (push cx, pop ax, push word [m],
@@ -385,6 +400,7 @@ static void initialize_values(void)
 	ebp_dword_aligned = 0;
 	code_writable = 0;
 	code_object_mask = 0;
+	action_macros = SR_PLATFORM_DOS;
 	exact_push16 = 0;
 	int_stub_table = 0;
 	int_stub_found = 0;
@@ -423,6 +439,7 @@ int main (int argc, char *argv[])
 	fprintf(stderr, "ebp dword aligned: %s\n", (ebp_dword_aligned)?"yes":"no");
 	fprintf(stderr, "code writable: %s\n", (code_writable)?"yes":"no");
 	fprintf(stderr, "code objects (extra): 0x%x\n", (unsigned int)code_object_mask);
+	if (action_macros != SR_PLATFORM_DOS) fprintf(stderr, "action macros: %s\n", (action_macros)?"yes":"no");
 	if (exact_push16) fprintf(stderr, "exact 16-bit push/pop: yes\n");
 	if (int_stub_table) fprintf(stderr, "int stub table: yes\n");
 	if (global_prefix[0]) fprintf(stderr, "global prefix: %s\n", global_prefix);

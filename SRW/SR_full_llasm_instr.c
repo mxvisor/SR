@@ -1948,9 +1948,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
 #define OUTPUT_PARAMSTRING(x, ...) sprintf(cOutPart, x, __VA_ARGS__); strcat(cOutput, cOutPart);
 #define OUTPUT_STRING(x) strcat(cOutput, x)
-// the ACTION_* macros: timer checks of the DOS runtime (macros.llinc: call SR_CheckTimer) at calls and jumps;
-// the Windows line has none (80.2.7: an option of SR.cfg)
-#define OUTPUT_ACTION(x) do { if (SR_PLATFORM_DOS) { OUTPUT_STRING(x); } } while (0)
+// the ACTION_* macros: timer checks of the runtime (macros.llinc: call SR_CheckTimer) at calls and jumps;
+// action_macros (SR.cfg), by default only for an LE
+#define OUTPUT_ACTION(x) do { if (action_macros) { OUTPUT_STRING(x); } } while (0)
 
     switch (ud_obj.mnemonic)
     {
