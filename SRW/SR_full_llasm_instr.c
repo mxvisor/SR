@@ -9521,9 +9521,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_STRING("FIST_INT32\n");
 
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
+
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP0);
+                            SR_disassemble_write_mem_word(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                     }
                 }
@@ -9562,17 +9568,29 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_STRING("FISTP_INT32\n");
 
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
+
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP0);
+                            SR_disassemble_write_mem_word(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                         else if (ud_obj.operand[0].size == 16)
                         {
                             OUTPUT_STRING("FISTP_INT16\n");
 
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
+
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP0);
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                     }
                 }
@@ -9670,23 +9688,23 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             break;
         case UD_Ifldenv:
         case UD_Ifnstenv:
-            {
-                /* no flags affected */
-
-                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
-
-                OUTPUT_PARAMSTRING("%s_MEM %s\n", (ud_obj.mnemonic == UD_Ifldenv) ? "FLDENV" : "FNSTENV", memadr.madr);
-            }
-            break;
         case UD_Ifrstor:
         case UD_Ifnsave:
             {
                 /* no flags affected */
 
+                char *instr;
+
                 SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
 
-                OUTPUT_PARAMSTRING("%s_MEM %s\n", (ud_obj.mnemonic == UD_Ifrstor) ? "FRSTOR" : "FNSAVE", memadr.madr);
+                if (ud_obj.mnemonic == UD_Ifldenv) instr = "FLDENV";
+                else if (ud_obj.mnemonic == UD_Ifnstenv) instr = "FNSTENV";
+                else if (ud_obj.mnemonic == UD_Ifrstor) instr = "FRSTOR";
+                else /*if (ud_obj.mnemonic == UD_Ifnsave)*/ instr = "FNSAVE";
+
+                OUTPUT_PARAMSTRING("%s_MEM %s\n", instr, memadr.madr);
             }
+            break;
         case UD_Ifnstcw:
         case UD_Ifnstsw:
             {
@@ -9717,9 +9735,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         OUTPUT_PARAMSTRING("%s_VOID\n", instr);
 
+                        if (SR_PLATFORM_DOS)
+                        {
+                            // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                            OUTPUT_STRING("mov tmp1, tmp0\n");
+                        }
+
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                        SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP0);
+                        SR_disassemble_write_mem_halfword(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                     }
                 }
             }
@@ -9767,9 +9791,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_PARAMSTRING("%s_FLOAT\n", instr);
 
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
+
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP0);
+                            SR_disassemble_write_mem_word(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                         // 80-bit (fstp only, fst has no such form): the helper writes the 10 bytes itself
                         else if ((ud_obj.operand[0].size == 80) && (ud_obj.mnemonic == UD_Ifstp))
@@ -9888,11 +9918,26 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         strcpy(&(newstr[1]), output->str);
 
         pos = strchr(newstr, '\n');
-        while (pos != NULL)
+        if (pos == NULL)
         {
-            *pos = ';';
+            if (newstr[1] != 0)
+            {
+                pos = newstr + strlen(newstr) - 1;
+                while (*pos == ' ')
+                {
+                    *pos = 0;
+                    pos--;
+                }
+            }
+        }
+        else
+        {
+            while (pos != NULL)
+            {
+                *pos = ';';
 
-            pos = strchr(pos, '\n');
+                pos = strchr(pos, '\n');
+            }
         }
 
         strcat(newstr, "\n");

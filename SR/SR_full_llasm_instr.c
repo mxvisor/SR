@@ -2787,6 +2787,333 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
+        case UD_Ipaddb:
+        case UD_Ipaddw:
+        case UD_Ipaddd:
+        case UD_Ipaddq:
+        case UD_Ipsubb:
+        case UD_Ipsubw:
+        case UD_Ipsubd:
+        case UD_Ipsubq:
+        case UD_Ipaddsb:
+        case UD_Ipaddsw:
+        case UD_Ipaddusb:
+        case UD_Ipaddusw:
+        case UD_Ipsubsb:
+        case UD_Ipsubsw:
+        case UD_Ipsubusb:
+        case UD_Ipsubusw:
+        case UD_Ipmullw:
+        case UD_Ipmulhw:
+        case UD_Ipmulhuw:
+        case UD_Ipmaddwd:
+        case UD_Ipmuludq:
+        case UD_Ipcmpeqb:
+        case UD_Ipcmpeqw:
+        case UD_Ipcmpeqd:
+        case UD_Ipcmpgtb:
+        case UD_Ipcmpgtw:
+        case UD_Ipcmpgtd:
+        case UD_Ipand:
+        case UD_Ipandn:
+        case UD_Ipor:
+        case UD_Ipxor:
+        case UD_Ipacksswb:
+        case UD_Ipackssdw:
+        case UD_Ipackuswb:
+        case UD_Ipunpcklbw:
+        case UD_Ipunpcklwd:
+        case UD_Ipunpckldq:
+        case UD_Ipunpckhbw:
+        case UD_Ipunpckhwd:
+        case UD_Ipunpckhdq:
+        case UD_Ipsllw:
+        case UD_Ipslld:
+        case UD_Ipsllq:
+        case UD_Ipsrlw:
+        case UD_Ipsrld:
+        case UD_Ipsrlq:
+        case UD_Ipsraw:
+        case UD_Ipsrad:
+        case UD_Ipavgb:
+        case UD_Ipavgw:
+        case UD_Ipmaxub:
+        case UD_Ipmaxsw:
+        case UD_Ipminub:
+        case UD_Ipminsw:
+        case UD_Ipfadd:
+        case UD_Ipfsub:
+        case UD_Ipfmul:
+        case UD_Ipfmax:
+        case UD_Ipfmin:
+        case UD_Ipfrcp:
+        case UD_Ipfrsqrt:
+        case UD_Ipf2id:
+        case UD_Ipi2fd:
+        case UD_Ipfacc:
+        case UD_Ipfcmpge:
+        case UD_Ipfcmpgt:
+        case UD_Ipfrcpit1:
+        case UD_Ipfrcpit2:
+        case UD_Ipsadbw:
+            {
+                /* MMX: no flags affected; llasm_mmx.c does the work, mm0..mm7 are cpu->_mm */
+                char mmxop[24];
+                const char *mnemonic_name = ud_lookup_mnemonic(ud_obj.mnemonic);
+                unsigned int mmxi;
+
+                for (mmxi = 0; mnemonic_name[mmxi] != 0 && mmxi < 16; mmxi++)
+                {
+                    mmxop[4 + mmxi] = (mnemonic_name[mmxi] >= 'a' && mnemonic_name[mmxi] <= 'z') ? (mnemonic_name[mmxi] - 'a' + 'A') : mnemonic_name[mmxi];
+                }
+                mmxop[4 + mmxi] = 0;
+                memcpy(mmxop, "MMX_", 4);
+
+                if (ud_obj.operand[0].type == UD_OP_REG &&
+                    ud_obj.operand[0].base >= UD_R_MM0 && ud_obj.operand[0].base <= UD_R_MM7)
+                {
+                    int mmxdst = ud_obj.operand[0].base - UD_R_MM0;
+
+                    if (ud_obj.operand[1].type == UD_OP_REG &&
+                        ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7)
+                    {
+                        OUTPUT_PARAMSTRING("call x86_mmx_rr $, %s, %i, %i\n", mmxop, mmxdst, ud_obj.operand[1].base - UD_R_MM0);
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                        OUTPUT_PARAMSTRING("call x86_mmx_rm $, %s, %i, %s\n", mmxop, mmxdst, memadr.madr);
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_IMM)
+                    {
+                        OUTPUT_PARAMSTRING("call x86_mmx_ri $, %s, %i, %u\n", mmxop, mmxdst, (unsigned int)(SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0xff));
+                    }
+                    else
+                    {
+                        fprintf(stderr, "Error: unsupported MMX operand - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                    }
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Imovq:
+        case UD_Imovntq:
+            {
+                /* no flags affected */
+
+                if (ud_obj.operand[0].type == UD_OP_REG &&
+                    ud_obj.operand[0].base >= UD_R_MM0 && ud_obj.operand[0].base <= UD_R_MM7)
+                {
+                    int mmxdst = ud_obj.operand[0].base - UD_R_MM0;
+
+                    if (ud_obj.operand[1].type == UD_OP_REG &&
+                        ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7)
+                    {
+                        OUTPUT_PARAMSTRING("call x86_mmx_rr $, MMX_MOVQ, %i, %i\n", mmxdst, ud_obj.operand[1].base - UD_R_MM0);
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                        OUTPUT_PARAMSTRING("call x86_mmx_rm $, MMX_MOVQ, %i, %s\n", mmxdst, memadr.madr);
+                    }
+                    else
+                    {
+                        fprintf(stderr, "Error: unsupported MMX operand - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                    }
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM &&
+                         ud_obj.operand[1].type == UD_OP_REG &&
+                         ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7)
+                {
+                    SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                    OUTPUT_PARAMSTRING("call x86_mmx_movq_store $, %i, %s\n", ud_obj.operand[1].base - UD_R_MM0, memadr.madr);
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Imovd:
+            {
+                /* no flags affected */
+
+                if (ud_obj.operand[0].type == UD_OP_REG &&
+                    ud_obj.operand[0].base >= UD_R_MM0 && ud_obj.operand[0].base <= UD_R_MM7)
+                {
+                    int mmxdst = ud_obj.operand[0].base - UD_R_MM0;
+
+                    if (ud_obj.operand[1].type == UD_OP_REG &&
+                        ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI)
+                    {
+                        OUTPUT_PARAMSTRING("call x86_mmx_movd_in $, %i, %s\n", mmxdst, X86REGSTR(ud_obj.operand[1].base));
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                        OUTPUT_PARAMSTRING("call x86_mmx_movd_load $, %i, %s\n", mmxdst, memadr.madr);
+                    }
+                    else
+                    {
+                        fprintf(stderr, "Error: unsupported MMX operand - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                    }
+                }
+                else if (ud_obj.operand[1].type == UD_OP_REG &&
+                         ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7)
+                {
+                    int mmxsrc = ud_obj.operand[1].base - UD_R_MM0;
+
+                    if (ud_obj.operand[0].type == UD_OP_REG &&
+                        ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
+                    {
+                        OUTPUT_PARAMSTRING("call x86_mmx_movd_out $, %i\n", mmxsrc);
+                        OUTPUT_PARAMSTRING("mov %s, tmp0\n", X86REGSTR(ud_obj.operand[0].base));
+                    }
+                    else if (ud_obj.operand[0].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                        OUTPUT_PARAMSTRING("call x86_mmx_movd_store $, %i, %s\n", mmxsrc, memadr.madr);
+                    }
+                    else
+                    {
+                        fprintf(stderr, "Error: unsupported MMX operand - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                    }
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Ipshufw:
+            {
+                /* no flags affected: pshufw mm, mm/m64, imm8 */
+
+                if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[2].type == UD_OP_IMM)
+                {
+                    unsigned int mmximm = SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0xff;
+
+                    if (ud_obj.operand[1].type == UD_OP_REG)
+                    {
+                        OUTPUT_PARAMSTRING("call x86_mmx_pshufw_rr $, %i, %i, %u\n", ud_obj.operand[0].base - UD_R_MM0, ud_obj.operand[1].base - UD_R_MM0, mmximm);
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                        OUTPUT_PARAMSTRING("call x86_mmx_pshufw_rm $, %i, %s, %u\n", ud_obj.operand[0].base - UD_R_MM0, memadr.madr, mmximm);
+                    }
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Ipextrw:
+            {
+                /* no flags affected: pextrw r32, mm, imm8 */
+
+                if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI &&
+                    ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7 &&
+                    ud_obj.operand[2].type == UD_OP_IMM)
+                {
+                    OUTPUT_PARAMSTRING("call x86_mmx_pextrw $, %i, %u\n", ud_obj.operand[1].base - UD_R_MM0, (unsigned int)(SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0xff));
+                    OUTPUT_PARAMSTRING("mov %s, tmp0\n", X86REGSTR(ud_obj.operand[0].base));
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Ipinsrw:
+            {
+                /* no flags affected: pinsrw mm, r32, imm8 */
+
+                if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base >= UD_R_MM0 && ud_obj.operand[0].base <= UD_R_MM7 &&
+                    ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
+                    ud_obj.operand[2].type == UD_OP_IMM)
+                {
+                    OUTPUT_PARAMSTRING("call x86_mmx_pinsrw $, %i, %s, %u\n", ud_obj.operand[0].base - UD_R_MM0, X86REGSTR(ud_obj.operand[1].base), (unsigned int)(SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0xff));
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Ipmovmskb:
+            {
+                /* no flags affected: pmovmskb r32, mm */
+
+                if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI &&
+                    ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7)
+                {
+                    OUTPUT_PARAMSTRING("call x86_mmx_pmovmskb $, %i\n", ud_obj.operand[1].base - UD_R_MM0);
+                    OUTPUT_PARAMSTRING("mov %s, tmp0\n", X86REGSTR(ud_obj.operand[0].base));
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Imaskmovq:
+            {
+                /* no flags affected: maskmovq mm, mm stores to [edi] */
+
+                if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base >= UD_R_MM0 && ud_obj.operand[0].base <= UD_R_MM7 &&
+                    ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].base >= UD_R_MM0 && ud_obj.operand[1].base <= UD_R_MM7)
+                {
+                    OUTPUT_PARAMSTRING("call x86_mmx_maskmovq $, %i, %i, edi\n", ud_obj.operand[0].base - UD_R_MM0, ud_obj.operand[1].base - UD_R_MM0);
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported MMX operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                }
+            }
+            break;
+        case UD_Iemms:
+            {
+                /* no flags affected: the MMX registers are not shared with the x87 stack */
+
+                OUTPUT_STRING("NOP\n");
+            }
+            break;
+        case UD_Ifemms:
+            {
+                /* no flags affected */
+
+                OUTPUT_STRING("; femms\n");
+            }
+            break;
+        case UD_Iprefetch:
+        case UD_Iprefetchnta:
+        case UD_Iprefetcht0:
+        case UD_Iprefetcht1:
+        case UD_Iprefetcht2:
+            {
+                /* no flags affected: a cache hint, nothing to do */
+
+                OUTPUT_STRING("; prefetch\n");
+            }
+            break;
+        case UD_Icpuid:
+            {
+                /* no flags affected */
+
+                OUTPUT_STRING("call x86_cpuid $\n");
+            }
+            break;
         case UD_Irdtsc:
             {
                 /* no flags affected */
@@ -8829,7 +9156,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             break;
         case UD_If2xm1:
         case UD_Ifldl2e:
+        case UD_Ifldpi:
         case UD_Ifprem:
+        case UD_Ifprem1:
         case UD_Ifscale:
         case UD_Iftst:
         case UD_Ifabs:
@@ -8844,10 +9173,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ifpatan:
         case UD_Ifptan:
         case UD_Ifrndint:
-        case UD_Ifsin:
         case UD_Ifsincos:
+        case UD_Ifsin:
         case UD_Ifsqrt:
         case UD_Ifucompp:
+        case UD_Ifxam:
         case UD_Ifyl2x:
             {
                 /* no flags affected */
@@ -8862,7 +9192,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 if (ud_obj.mnemonic == UD_Ifabs) instr = "FABS";
                 else if (ud_obj.mnemonic == UD_If2xm1) instr = "F2XM1";
                 else if (ud_obj.mnemonic == UD_Ifldl2e) instr = "FLDL2E";
+                else if (ud_obj.mnemonic == UD_Ifldpi) instr = "FLDPI";
                 else if (ud_obj.mnemonic == UD_Ifprem) instr = "FPREM";
+                else if (ud_obj.mnemonic == UD_Ifprem1) instr = "FPREM1";
                 else if (ud_obj.mnemonic == UD_Ifscale) instr = "FSCALE";
                 else if (ud_obj.mnemonic == UD_Iftst) instr = "FTST";
                 else if (ud_obj.mnemonic == UD_Ifchs) instr = "FCHS";
@@ -8876,10 +9208,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 else if (ud_obj.mnemonic == UD_Ifpatan) instr = "FPATAN";
                 else if (ud_obj.mnemonic == UD_Ifptan) instr = "FPTAN";
                 else if (ud_obj.mnemonic == UD_Ifrndint) instr = "FRNDINT";
-                else if (ud_obj.mnemonic == UD_Ifsin) instr = "FSIN";
                 else if (ud_obj.mnemonic == UD_Ifsincos) instr = "FSINCOS";
+                else if (ud_obj.mnemonic == UD_Ifsin) instr = "FSIN";
                 else if (ud_obj.mnemonic == UD_Ifsqrt) instr = "FSQRT";
                 else if (ud_obj.mnemonic == UD_Ifucompp) instr = "FUCOMPP";
+                else if (ud_obj.mnemonic == UD_Ifxam) instr = "FXAM";
                 else /*if (ud_obj.mnemonic == UD_Ifyl2x)*/ instr = "FYL2X";
 
                 if (ud_obj.operand[0].type == UD_NONE)
@@ -9012,6 +9345,10 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                                     if (ud_obj.operand[0].base == UD_R_ST0)
                                     {
                                         OUTPUT_PARAMSTRING("%s_ST %i\n", instr, X87REGNUM(ud_obj.operand[1].base));
+                                    }
+                                    else if (ud_obj.operand[1].base == UD_R_ST0)
+                                    {
+                                        OUTPUT_PARAMSTRING("%s_TO_ST %i\n", instr, X87REGNUM(ud_obj.operand[0].base));
                                     }
                                 }
                             }
@@ -9184,12 +9521,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_STRING("FIST_INT32\n");
 
-                            // the result is in tmp0, which the address computation can use as scratch
-                            OUTPUT_STRING("mov tmp1, tmp0\n");
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
 
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                            SR_disassemble_write_mem_word(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                     }
                 }
@@ -9228,23 +9568,29 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_STRING("FISTP_INT32\n");
 
-                            // the result is in tmp0, which the address computation can use as scratch
-                            OUTPUT_STRING("mov tmp1, tmp0\n");
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
 
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                            SR_disassemble_write_mem_word(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                         else if (ud_obj.operand[0].size == 16)
                         {
                             OUTPUT_STRING("FISTP_INT16\n");
 
-                            // the result is in tmp0, which the address computation can use as scratch
-                            OUTPUT_STRING("mov tmp1, tmp0\n");
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
 
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                     }
                 }
@@ -9389,12 +9735,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         OUTPUT_PARAMSTRING("%s_VOID\n", instr);
 
-                        // the result is in tmp0, which the address computation can use as scratch
-                        OUTPUT_STRING("mov tmp1, tmp0\n");
+                        if (SR_PLATFORM_DOS)
+                        {
+                            // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                            OUTPUT_STRING("mov tmp1, tmp0\n");
+                        }
 
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                        SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                        SR_disassemble_write_mem_halfword(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                     }
                 }
             }
@@ -9413,7 +9762,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 //}
 
                 if (ud_obj.mnemonic == UD_Ifst) instr = "FST";
-                else /*if (ud_obj.mnemonic == UD_Ifstp or UD_Ifstp1)*/ instr = "FSTP";
+                else /*if (ud_obj.mnemonic == UD_Ifstp or UD_Ifstp1: D9 D8+i, an alias of fstp st(i))*/ instr = "FSTP";
 
                 if (ud_obj.operand[1].type == UD_NONE)
                 {
@@ -9442,12 +9791,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_PARAMSTRING("%s_FLOAT\n", instr);
 
-                            // the result is in tmp0, which the address computation can use as scratch
-                            OUTPUT_STRING("mov tmp1, tmp0\n");
+                            if (SR_PLATFORM_DOS)
+                            {
+                                // the result is in tmp0, which the address computation can use as scratch (the Windows line stores tmp0; 80.2.7)
+                                OUTPUT_STRING("mov tmp1, tmp0\n");
+                            }
 
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                            SR_disassemble_write_mem_word(cOutput, &memadr, (SR_PLATFORM_DOS)?LR_TMP1:LR_TMP0);
                         }
                         // 80-bit (fstp only, fst has no such form): the helper writes the 10 bytes itself
                         else if ((ud_obj.operand[0].size == 80) && (ud_obj.mnemonic == UD_Ifstp))
@@ -9512,6 +9864,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 //}
 
                 OUTPUT_STRING("; wait\n");
+            }
+            break;
+        case UD_Ifclex:
+            {
+                OUTPUT_STRING("; fclex\n");
             }
             break;
 
