@@ -2,7 +2,7 @@
 
 The information about the original Windows executables.
 
-To generate an assembler version of the original executable, put the static recompiler (*SRW.exe*) and the original executable in the appropriate subdirectory and run *build-llasm.sh*.
+To generate an assembler version of the original executable, put the static recompiler (*SR.exe*) and the original executable in the appropriate subdirectory and run *build-llasm.sh*.
 
 The generated assembler version consists of *.llasm* and *.llinc* files. Move these files into the appropriate subdirectory in the *games* subproject.
 

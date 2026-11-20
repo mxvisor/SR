@@ -2,7 +2,7 @@
 
 A project to [statically recompile](https://en.wikipedia.org/wiki/Binary_translation "Static binary translation") DOS and Windows game executables to create Windows (x86/x64) or Linux (x86/x64/arm/arm64/riscv64) or MacOS (x64/arm64) versions of the games.
 
-This fork of the project, the recompiler of [SR-SDK](https://github.com/mxvisor/SR-SDK "SR-SDK"), keeps only the *llasm* output of *SR* and *SRW*; the x86, arm and x64 outputs are in the original project, [M-HT/SR](https://github.com/M-HT/SR "M-HT/SR").
+This fork of the project, the recompiler of [SR-SDK](https://github.com/mxvisor/SR-SDK "SR-SDK"), keeps only the *llasm* output, and the two recompilers of the original project, *SR* and *SRW*, are one program here, *SR*; the x86, arm and x64 outputs are in the original project, [M-HT/SR](https://github.com/M-HT/SR "M-HT/SR"). The layout is not the original's, so the original's changes are brought over by hand.
 
 Following DOS games are supported:
 
@@ -24,11 +24,7 @@ For the purpose of using the code in GPL projects, the source code is also relea
 The projects consists of following subprojects (read the readme files in subproject directories for more information):
 
 * **SR**
-  * The static recompiler (for DOS executables) itself.
-  * It takes the original executable as an input together with information about the original executable and produces llasm version of the executable.
-  * The generated llasm version of the executable is not part of the project.
-* **SRW**
-  * The static recompiler (for Windows executables) itself.
+  * The static recompiler (for DOS and Windows executables) itself.
   * It takes the original executable as an input together with information about the original executable and produces llasm version of the executable.
   * The generated llasm version of the executable is not part of the project.
 * **llasm**
