@@ -303,6 +303,7 @@ static void deinitialize_values(void)
 		section_extrn_list_Free(Entry);
 		section_alias_list_Free(Entry);
 		section_replace_list_Free(Entry);
+		section_ignored_list_Free(Entry);
 		section_chk_list_Free(Entry);
 		section_bound_list_Free(Entry);
 		section_region_list_Free(Entry);
@@ -311,8 +312,11 @@ static void deinitialize_values(void)
 		section_code16_list_Free(Entry);
 		section_ua_ebp_list_Free(Entry);
 		section_ua_esp_list_Free(Entry);
+		section_export_list_Free(Entry);
 	}
 	num_sections = 0;
+
+	import_list_Free();
 
 	if (smc_list != NULL)
 	{
@@ -375,6 +379,7 @@ static void initialize_values(void)
 	data_to_code_fixups_name = NULL;
 	list_handlers = 0;
 	handlers_name = NULL;
+	add_tracing_to_code = 0;
 
 	esp_dword_aligned = 0;
 	ebp_dword_aligned = 0;
@@ -447,6 +452,10 @@ int main (int argc, char *argv[])
 				list_data_to_code_fixups = 1;
 				data_to_code_fixups_name = &((*argv)[27]);
 			}
+			else if (strcasecmp(*argv, "--add_tracing") == 0)
+			{
+				add_tracing_to_code = 1;
+			}
 		}
 		else
 		{
@@ -462,7 +471,11 @@ int main (int argc, char *argv[])
 	write_log_time(stderr);
 	fprintf(stderr, "Loading EXE file...\n");
 
+#if SR_PLATFORM_DOS
 	ret = SR_LoadFile(input_name);
+#else
+	ret = SRW_LoadFile(input_name);
+#endif
 	if (ret != 0)
 	{
 		fprintf(stderr, "Error: %i\n", ret);

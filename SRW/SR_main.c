@@ -23,6 +23,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <malloc.h>
 #include <time.h>
 #include <string.h>
@@ -57,7 +58,7 @@ static void write_log_time(FILE *fout)
 }
 
 #else
-	#include <sys/time.h>
+#include <sys/time.h>
 
 static void write_log_time(FILE *fout)
 {
@@ -203,6 +204,17 @@ static void read_cfg(void)
                 ebp_dword_aligned = 0;
             }
         }
+        else if ( strcasecmp(str, "code_writable") == 0 ) /* str equals "code_writable" */
+        {
+            if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
+            {
+                code_writable = 1;
+            }
+            else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
+            {
+                code_writable = 0;
+            }
+        }
         else if ( strcasecmp(str, "self_modifying_code") == 0 ) /* str equals "self_modifying_code" */
         {
             /* The program writes immediates and displacements of its own
@@ -217,6 +229,58 @@ static void read_cfg(void)
             else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
             {
                 self_modifying_code = 0;
+            }
+        }
+        else if ( strcasecmp(str, "exact_push16") == 0 ) /* str equals "exact_push16" */
+        {
+            /* A push or pop of a 16-bit operand (push cx, pop ax, push word [m],
+             * push imm with the operand-size prefix) moves esp by 2, as the CPU
+             * does, and not by 4.  Code that pairs them only (push cx ... pop cx)
+             * works either way; code that takes the distance of a pointer from
+             * esp after such pushes needs it. */
+            if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
+            {
+                exact_push16 = 1;
+            }
+            else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
+            {
+                exact_push16 = 0;
+            }
+        }
+        else if ( strcasecmp(str, "int_stub_table") == 0 ) /* str equals "int_stub_table" */
+        {
+            /* A table of the 256 three-byte stubs `int N / ret` (CD N C3), which a C
+             * library's int386() enters by returning into stub N: base + N*3 (the
+             * WATCOM library).  SR keeps the table as data; an instruction that
+             * takes its address (lea reg, [index+base]) gets the address of
+             * sr_int_stub, which does the stub's interrupt and return (SR_output.c). */
+            if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
+            {
+                int_stub_table = 1;
+            }
+            else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
+            {
+                int_stub_table = 0;
+            }
+        }
+        else if ( strcasecmp(str, "global_prefix") == 0 ) /* str equals "global_prefix" */
+        {
+            /* Put before every global name of the output (the entry start_,
+             * stack_start, the aliases of global_aliases.sci): a second program
+             * of the game in the same binary has names of its own. */
+            if (strlen(param) < sizeof(global_prefix))
+            {
+                strcpy(global_prefix, param);
+            }
+        }
+        else if ( strcasecmp(str, "code_object") == 0 ) /* str equals "code_object" */
+        {
+            /* LE object number (1-based) to treat as code, may be repeated */
+            int object = atoi(param);
+
+            if (object >= 1 && object <= 32)
+            {
+                code_object_mask |= ((uint32_t)1) << (object - 1);
             }
         }
     }
@@ -238,8 +302,9 @@ static void deinitialize_values(void)
 		section_noret_list_Free(Entry);
 		section_extrn_list_Free(Entry);
 		section_alias_list_Free(Entry);
-		section_ignored_list_Free(Entry);
 		section_replace_list_Free(Entry);
+		section_ignored_list_Free(Entry);
+		section_chk_list_Free(Entry);
 		section_bound_list_Free(Entry);
 		section_region_list_Free(Entry);
 		section_nocode_list_Free(Entry);
@@ -267,6 +332,43 @@ static void deinitialize_values(void)
 	}
 }
 
+/* int_stub_table (SR.cfg): the first run of the 256 stubs `int N / ret` (CD N C3,
+ * N = 0..255) in a code section; the stub of int 3 is the one-byte int3 with a
+ * nop (CC 90 C3), as WATCOM's library has it */
+static void find_int_stub_table(void)
+{
+	unsigned int Entry;
+	uint_fast32_t ofs, n;
+
+	for (Entry = 0; Entry < num_sections; Entry++)
+	{
+		const uint8_t *adr = section[Entry].adr;
+
+		if (section[Entry].type != ST_CODE || adr == NULL || section[Entry].size_in_file < 3 * 256) continue;
+
+		for (ofs = 0; ofs + 3 * 256 <= section[Entry].size_in_file; ofs++)
+		{
+			for (n = 0; n < 256; n++)
+			{
+				const uint8_t *stub = adr + ofs + 3 * n;
+
+				if (stub[2] != 0xc3) break;
+				if (!(stub[0] == 0xcd && stub[1] == n) && !(n == 3 && stub[0] == 0xcc && stub[1] == 0x90)) break;
+			}
+			if (n == 256)
+			{
+				int_stub_found = 1;
+				int_stub_section = Entry;
+				int_stub_offset = ofs;
+				fprintf(stderr, "int stub table: section %i, offset 0x%x (0x%x)\n", (int)Entry, (unsigned int)ofs, (unsigned int)(section[Entry].start + ofs));
+				return;
+			}
+		}
+	}
+
+	fprintf(stderr, "Warning: int_stub_table: no table of the stubs `int N / ret`\n");
+}
+
 static void initialize_values(void)
 {
 	num_sections = 0;
@@ -275,10 +377,21 @@ static void initialize_values(void)
 	invalid_code_fixups_name = NULL;
 	list_data_to_code_fixups = 0;
 	data_to_code_fixups_name = NULL;
+	list_handlers = 0;
+	handlers_name = NULL;
 	add_tracing_to_code = 0;
 
 	esp_dword_aligned = 0;
 	ebp_dword_aligned = 0;
+	code_writable = 0;
+	code_object_mask = 0;
+	exact_push16 = 0;
+	int_stub_table = 0;
+	int_stub_found = 0;
+	int_stub_section = 0;
+	int_stub_offset = 0;
+	int_stub_used = 0;
+	global_prefix[0] = 0;
 	self_modifying_code = 0;
 	smc_list = NULL;
 	smc_count = 0;
@@ -308,6 +421,11 @@ int main (int argc, char *argv[])
 
 	fprintf(stderr, "esp dword aligned: %s\n", (esp_dword_aligned)?"yes":"no");
 	fprintf(stderr, "ebp dword aligned: %s\n", (ebp_dword_aligned)?"yes":"no");
+	fprintf(stderr, "code writable: %s\n", (code_writable)?"yes":"no");
+	fprintf(stderr, "code objects (extra): 0x%x\n", (unsigned int)code_object_mask);
+	if (exact_push16) fprintf(stderr, "exact 16-bit push/pop: yes\n");
+	if (int_stub_table) fprintf(stderr, "int stub table: yes\n");
+	if (global_prefix[0]) fprintf(stderr, "global prefix: %s\n", global_prefix);
 	if (self_modifying_code) fprintf(stderr, "self-modifying code: yes\n");
 
 	input_name = NULL;
@@ -323,6 +441,11 @@ int main (int argc, char *argv[])
 			{
 				list_invalid_code_fixups = 1;
 				invalid_code_fixups_name = &((*argv)[27]);
+			}
+			else if (strncasecmp(*argv, "--list_handlers=", 16) == 0)
+			{
+				list_handlers = 1;
+				handlers_name = &((*argv)[16]);
 			}
 			else if (strncasecmp(*argv, "--list_data_to_code_fixups=", 27) == 0)
 			{
@@ -348,7 +471,11 @@ int main (int argc, char *argv[])
 	write_log_time(stderr);
 	fprintf(stderr, "Loading EXE file...\n");
 
+#if SR_PLATFORM_DOS
+	ret = SR_LoadFile(input_name);
+#else
 	ret = SRW_LoadFile(input_name);
+#endif
 	if (ret != 0)
 	{
 		fprintf(stderr, "Error: %i\n", ret);
@@ -367,6 +494,11 @@ int main (int argc, char *argv[])
 		fprintf(stderr, "Error: %i\n", ret);
 		deinitialize_values();
 		return 3;
+	}
+
+	if (int_stub_table)
+	{
+		find_int_stub_table();
 	}
 
 	write_log_time(stderr);
