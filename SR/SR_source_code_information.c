@@ -52,12 +52,51 @@ static int SR_LoadSCI_fixup_interpret_as_code(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X", &address);
 
         if (SR_get_section_reladr(address, &SecNum, &RelAdr))
         {
             section_code_list_Insert(SecNum, RelAdr);
+        }
+    }
+
+    return 0;
+}
+
+/* code_sections.sci: names of initialised data sections that hold machine code */
+static int SR_LoadSCI_code_sections(FILE *file)
+{
+    char buf[8192];
+    size_t length;
+    int items;
+    unsigned int index;
+
+    while (!feof(file))
+    {
+        // read enters
+        items = fscanf(file, "%8191[\n]", buf);
+        // read line
+        buf[0] = 0;
+        items = fscanf(file, "%8191[^\n]", buf);
+        if (items <= 0) continue;
+        length = strlen(buf);
+        while (length != 0 && (buf[length - 1] == '\r' || buf[length - 1] == ' '))
+        {
+            length--;
+            buf[length] = 0;
+        }
+
+        if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
+
+        for (index = 0; index < num_sections; index++)
+        {
+            if (strcmp(section[index].name, buf) == 0)
+            {
+                section[index].type = ST_CODE;
+            }
         }
     }
 
@@ -89,6 +128,7 @@ static int SR_LoadSCI_displaced_labels(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X,%i", &address, &displacement);
 
@@ -129,6 +169,7 @@ static int SR_LoadSCI_noret_procedures(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X", &address);
 
@@ -166,6 +207,7 @@ static int SR_LoadSCI_code16_areas(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X,%i", &address, &arealength);
 
@@ -206,6 +248,7 @@ static int SR_LoadSCI_fixup_do_not_interpret_as_code(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X", &address);
 
@@ -244,6 +287,7 @@ static int SR_LoadSCI_external_procedures(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         str1 = strchr(buf, ',');
 
@@ -299,6 +343,7 @@ static int SR_LoadSCI_global_aliases(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         str1 = strchr(buf, ',');
 
@@ -312,6 +357,48 @@ static int SR_LoadSCI_global_aliases(FILE *file)
         {
             alias = section_alias_list_Insert(SecNum, RelAdr, str1);
             if (alias == NULL) return 1;
+        }
+    }
+
+    return 0;
+}
+
+static int SR_LoadSCI_ignored_areas(FILE *file)
+{
+    char buf[8192];
+    int *ignored_area_value;
+    uint_fast32_t SecNum, RelAdr;
+    size_t length;
+    int items, arealength;
+    unsigned int address;
+
+    while (!feof(file))
+    {
+        // read enters
+        items = fscanf(file, "%8191[\n]", buf);
+        // read line
+        buf[0] = 0;
+        items = fscanf(file, "%8191[^\n]", buf);
+        if (items <= 0) continue;
+        length = strlen(buf);
+        if (length != 0 && buf[length - 1] == '\r')
+        {
+            length--;
+            buf[length] = 0;
+        }
+
+        if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
+
+        sscanf(buf, "loc_%X,%i", &address, &arealength);
+
+        if (SR_get_section_reladr(address, &SecNum, &RelAdr))
+        {
+            ignored_area_value = section_ignored_list_Insert(SecNum, RelAdr);
+
+            if (ignored_area_value == NULL) return 1;
+
+            *ignored_area_value = arealength;
         }
     }
 
@@ -344,6 +431,7 @@ static int SR_LoadSCI_instruction_replacements(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         str1 = strchr(buf, ',');
 
@@ -418,6 +506,7 @@ static int SR_LoadSCI_unaligned_ebp_areas(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X,%i", &address, &arealength);
 
@@ -459,6 +548,7 @@ static int SR_LoadSCI_unaligned_esp_areas(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         sscanf(buf, "loc_%X,%i", &address, &arealength);
 
@@ -501,6 +591,7 @@ static int SR_LoadSCI_instruction_flags(FILE *file)
         }
 
         if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
 
         str1 = strchr(buf, ',');
 
@@ -529,6 +620,50 @@ static int SR_LoadSCI_instruction_flags(FILE *file)
         {
             iflags = section_iflags_list_Insert(SecNum, RelAdr, to_set, to_clear);
             if (iflags == NULL) return 1;
+        }
+    }
+
+    return 0;
+}
+
+/* code_entry_points.sci: addresses of procedures that are called through a
+ * pointer (a callback, a list of effects), so that no call leads to them and
+ * SR would not know that they hold code */
+static int SR_LoadSCI_code_entry_points(FILE *file)
+{
+    char buf[8192];
+    size_t length;
+    int items;
+    unsigned int address;
+
+    while (!feof(file))
+    {
+        // read enters
+        items = fscanf(file, "%8191[\n]", buf);
+        // read line
+        buf[0] = 0;
+        items = fscanf(file, "%8191[^\n]", buf);
+        if (items <= 0) continue;
+        length = strlen(buf);
+        if (length != 0 && buf[length - 1] == '\r')
+        {
+            length--;
+            buf[length] = 0;
+        }
+
+        if (length == 0) continue;
+        if (buf[0] == ';' || buf[0] == '#') continue;
+
+        sscanf(buf, "loc_%X", &address);
+
+        {
+            uint_fast32_t SecNum, RelAdr;
+
+            if (SR_get_section_reladr(address, &SecNum, &RelAdr))
+            {
+                SR_disassemble_add_address((unsigned int)SecNum,
+                                           (uint32_t)(section[SecNum].start + RelAdr));
+            }
         }
     }
 
@@ -668,12 +803,15 @@ static int SR_LoadSCI_guest_address_jumps(FILE *file)
 int SR_LoadSCI(void)
 {
     const static char fixup_interpret_as_code[] = "fixup_interpret_as_code.sci";
+    const static char code_sections[] = "code_sections.sci";
+    const static char code_entry_points[] = "code_entry_points.sci";
     const static char displaced_labels[] = "displaced_labels.sci";
     const static char noret_procedures[] = "noret_procedures.sci";
     const static char code16_areas[] = "code16_areas.sci";
     const static char fixup_do_not_interpret_as_code[] = "fixup_do_not_interpret_as_code.sci";
     const static char external_procedures[] = "external_procedures.sci";
     const static char global_aliases[] = "global_aliases.sci";
+    const static char ignored_areas[] = "ignored_areas.sci";
     const static char instruction_replacements[] = "instruction_replacements.sci";
     const static char instruction_replacements_FPU[] = "instruction_replacements_FPU.sci";
     const static char unaligned_ebp_areas[] = "unaligned_ebp_areas.sci";
@@ -684,12 +822,38 @@ int SR_LoadSCI(void)
     int ret;
 
 
+    f = fopen(code_sections, "rt");
+    if (f != NULL)
+    {
+        fprintf(stderr, "\tLoading %s...\n", code_sections);
+
+        ret = SR_LoadSCI_code_sections(f);
+
+        fclose(f);
+
+        if (ret) return ret;
+    }
+
+
     f = fopen(fixup_interpret_as_code, "rt");
     if (f != NULL)
     {
         fprintf(stderr, "\tLoading %s...\n", fixup_interpret_as_code);
 
         ret = SR_LoadSCI_fixup_interpret_as_code(f);
+
+        fclose(f);
+
+        if (ret) return ret;
+    }
+
+
+    f = fopen(code_entry_points, "rt");
+    if (f != NULL)
+    {
+        fprintf(stderr, "\tLoading %s...\n", code_entry_points);
+
+        ret = SR_LoadSCI_code_entry_points(f);
 
         fclose(f);
 
@@ -780,6 +944,19 @@ int SR_LoadSCI(void)
         fprintf(stderr, "\tLoading %s...\n", global_aliases);
 
         ret = SR_LoadSCI_global_aliases(f);
+
+        fclose(f);
+
+        if (ret) return ret;
+    }
+
+
+    f = fopen(ignored_areas, "rt");
+    if (f != NULL)
+    {
+        fprintf(stderr, "\tLoading %s...\n", ignored_areas);
+
+        ret = SR_LoadSCI_ignored_areas(f);
 
         fclose(f);
 

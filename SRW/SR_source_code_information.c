@@ -24,8 +24,8 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "SR_defs.h"
 #include <stdlib.h>
+#include "SR_defs.h"
 #include "SR_vars.h"
 
 static int SR_LoadSCI_fixup_interpret_as_code(FILE *file)
