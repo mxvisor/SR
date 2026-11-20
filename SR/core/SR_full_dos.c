@@ -23,6 +23,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <malloc.h>
 #include <string.h>
 #include "SR_defs.h"
@@ -131,6 +132,7 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
     output_data *output;
     uint_fast32_t sec, ofs;
     intptr_t length1;
+    int negative;
 
     if (fixup->type == FT_SEGMENT)
     {
@@ -151,6 +153,19 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
 
     // find substring (must be exactly one occurence)
     str1 = (char *)strstr(ostr, cbuf);
+    negative = 0;
+    if (str1 == NULL && fixup->type != FT_SEGMENT && fixup->type != FT_IMAGEBASE)
+    {
+        // udis86 prints a displacement above 0x7fffffff as a negative one: [eax-0x1433]
+        uint32_t value = (uint32_t) strtoul(cbuf, NULL, 16);
+
+        if (value & 0x80000000)
+        {
+            sprintf(cbuf, "-0x%x", (unsigned int)(0 - value));
+            str1 = (char *)strstr(ostr, cbuf);
+            negative = 1;
+        }
+    }
     if (str1 == NULL)
     {
         fprintf(stderr, "Error: error converting fixup: %i - %s - %s (%i: 0x%x)\n", 1, ostr, cbuf, Entry, (unsigned int)offset);
@@ -290,11 +305,11 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
     if (((sec == fixup->tsec) && (ofs == fixup->tofs)) ||
         extrn != NULL)
     {
-        sprintf(&(dst[length1]), "%s", cbuf);
+        sprintf(&(dst[length1]), "%s%s", negative?"+":"", cbuf);
     }
     else
     {
-        sprintf(&(dst[length1]), "(%s + (%i))", cbuf, (int)((section[fixup->tsec].start + fixup->tofs) - (section[sec].start + ofs)));
+        sprintf(&(dst[length1]), "%s(%s + (%i))", negative?"+":"", cbuf, (int)((section[fixup->tsec].start + fixup->tofs) - (section[sec].start + ofs)));
     }
 
     // copy second part of the string

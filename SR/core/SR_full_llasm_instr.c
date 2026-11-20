@@ -23,6 +23,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <malloc.h>
 #include <string.h>
 #include "SR_defs.h"
@@ -259,6 +260,17 @@ static int SR_disassemble_fixup_operand(unsigned int Entry, const char *ostr, fi
 
     // find substring (must be exactly one occurence)
     str1 = (char *)strstr(ostr, cAdr);
+    if (str1 == NULL && fixup->type != FT_SEGMENT)
+    {
+        // udis86 prints a displacement above 0x7fffffff as a negative one: [eax-0x1433]
+        uint32_t value = (uint32_t) strtoul(cAdr, NULL, 16);
+
+        if (value & 0x80000000)
+        {
+            sprintf(cAdr, "-0x%x", (unsigned int)(0 - value));
+            str1 = (char *)strstr(ostr, cAdr);
+        }
+    }
     if (str1 == NULL) return 0;
 
     str2 = str1 + strlen(cAdr);
