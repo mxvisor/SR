@@ -121,8 +121,6 @@ int SR_disassemble_find_noret(uint_fast32_t address);
 
 extrn_data *SR_disassemble_find_proc(unsigned int Entry, uint_fast32_t address);
 
-int SR_disassemble_offset_dos(unsigned int Entry, uint_fast32_t offset);
-int SR_disassemble_offset_windows(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_region_arm(unsigned int Entry, region_data *region);
 int SR_disassemble_region_llasm(unsigned int Entry, region_data *region);
