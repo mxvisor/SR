@@ -2012,6 +2012,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[1].type == UD_OP_MEM)
                         {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+
+                            SR_llasm_helper_adc_8l(ud_obj.mnemonic, X868L2LLREG(ud_obj.operand[0].base), LR_TMP1, 0);
                         }
                         else if (ud_obj.operand[1].type == UD_OP_IMM)
                         {
@@ -2047,6 +2052,15 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[1].type == UD_OP_MEM)
                         {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+
+                            OUTPUT_PARAMSTRING("lshr tmp2, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
+
+                            SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP2, LR_TMP1, 0);
+
+                            OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp2\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                         }
                         else if (ud_obj.operand[1].type == UD_OP_IMM)
                         {
