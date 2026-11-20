@@ -34,7 +34,8 @@
 
 int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
 {
-    char *seg, *str1, *str2;
+    char *seg;
+    const char *str1, *str2;
     intptr_t length1;
 
     switch (pfx_seg)
@@ -53,17 +54,23 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
             break;
         case UD_R_FS:
             seg = "fs:";
-            fprintf(stderr, "Error: unsupported fs: prefix - 0x%x - %s\n", (unsigned int) ud_insn_off(&ud_obj), ostr);
-            return -101;
+            if (!SR_PLATFORM_DOS)
+            {
+                fprintf(stderr, "Error: unsupported fs: prefix - 0x%x - %s\n", (unsigned int) ud_insn_off(&ud_obj), ostr);
+                return -101;
+            }
             break;
         case UD_R_GS:
             seg = "gs:";
-            fprintf(stderr, "Error: unsupported gs: prefix - 0x%x - %s\n", (unsigned int) ud_insn_off(&ud_obj), ostr);
-            return -102;
+            if (!SR_PLATFORM_DOS)
+            {
+                fprintf(stderr, "Error: unsupported gs: prefix - 0x%x - %s\n", (unsigned int) ud_insn_off(&ud_obj), ostr);
+                return -102;
+            }
             break;
         default:
             seg = NULL;
-            return -100;
+            if (!SR_PLATFORM_DOS) return -100;
     }
 
     if (seg != NULL)
@@ -80,13 +87,14 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
         if (seg != NULL && ostr[0] == seg[0] && ostr[1] == seg[1] && ostr[2] == ' ')
         {
             strcpy(dst, &(ostr[3]));
-            return 0;
         }
         else
         {
-            //strcpy(dst, ostr);
-            return -105;
+            if (!SR_PLATFORM_DOS) return -105;
+            strcpy(dst, ostr);
         }
+
+        return 0;
     }
 
     length1 = str1 - ostr;
@@ -103,7 +111,7 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
 
 int SR_disassemble_remove_segreg2(const char *ostr, char *dst, const struct ud_operand *op)
 {
-    char *str1, *str2;
+    const char *str1, *str2;
     intptr_t length1, length2;
 
     str1 = (char *)strchr(ostr, ' ');
@@ -139,7 +147,7 @@ int SR_disassemble_remove_segreg2(const char *ostr, char *dst, const struct ud_o
 
 int SR_disassemble_convert_farcall(const char *ostr, char *dst)
 {
-    char *str1, *str2;
+    const char *str1, *str2;
     intptr_t length1;
 
     str1 = (char *)strstr(ostr, " far ");
@@ -277,6 +285,31 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 
         if (output == NULL)
         {
+            // a jump into the middle of an already decoded instruction (overlapping
+            // instructions): decode the target as an instruction of its own
+            output_data *prev = section_output_list_FindEntryEqualOrLower(Entry, offset);
+            if (prev != NULL && prev->type == OT_INSTRUCTION && prev->ofs + prev->len >= offset)
+            {
+                bound_data *bound;
+                uint_fast32_t after = prev->ofs + prev->len + 1;
+
+                output = section_output_list_Insert(Entry, offset);
+                if (output != NULL)
+                {
+                    output->has_label = 1;
+                    // the instruction in front ends a region and continues after the overlap
+                    bound = section_bound_list_Insert(Entry, offset);
+                    if (bound != NULL) bound->begin = 1;
+                    bound = section_bound_list_Insert(Entry, after);
+                    if (bound != NULL) bound->begin = 1;
+                    prev = section_output_list_FindEntryEqual(Entry, after);
+                    if (prev != NULL) prev->has_label = 1;
+                }
+            }
+        }
+
+        if (output == NULL)
+        {
             fprintf(stderr, "Error: output not found - %i - 0x%x\n", Entry, (unsigned int)offset);
 
             return 1;
@@ -319,14 +352,18 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             if (fixup->sofs >= offset + decoded_length) fixup = NULL;
             else
             {
-                if (fixup->sofs > offset + decoded_length - 4)
+                int fixuplen, fixuplen2;
+
+                fixuplen = (fixup->type == FT_NORMAL || fixup->type == FT_SELFREL || fixup->type == FT_IMAGEBASE)?4:2;
+
+                if (fixup->sofs > offset + decoded_length - fixuplen)
                 {
                     fprintf(stderr, "Error: decoding fixup mismatch - %i - %i\n", Entry, (unsigned int)offset);
 
                     return 2;
                 }
 
-                if (fixup->sofs != offset + decoded_length - 4)
+                if (fixup->sofs != offset + decoded_length - fixuplen)
                 {
                     fixup2 = section_fixup_list_FindEntryHigher(Entry, fixup->sofs);
 
@@ -335,7 +372,9 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         if (fixup2->sofs >= offset + decoded_length) fixup2 = NULL;
                         else
                         {
-                            if (fixup2->sofs > offset + decoded_length - 4)
+                            fixuplen2 = (fixup2->type == FT_NORMAL || fixup2->type == FT_SELFREL || fixup2->type == FT_IMAGEBASE)?4:2;
+
+                            if (fixup2->sofs > offset + decoded_length - fixuplen2)
                             {
                                 fprintf(stderr, "Error: decoding fixup mismatch - %i - %i\n", Entry, (unsigned int)offset);
 
@@ -371,7 +410,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                     {
                         if (extrn->altaction == NULL)
                         {
-                            //sprintf(cResult, "%scall %s", "ACTION_CALL\n", extrn->proc);
                             sprintf(cResult, "call %s", extrn->proc);
                         }
                         else
@@ -389,7 +427,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         }
 
                         SR_get_label(cLabel, address);
-                        //sprintf(cResult, "%scall %s", "ACTION_CALL\n", cLabel);
                         sprintf(cResult, "call %s", cLabel);
                     }
 
@@ -425,10 +462,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                     }
                     else
                     {
-                        //strcpy(cResPart, "ACTION_CALL\n");
-                        cResPart[0] = 0;
-
-                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), &(cResPart[strlen(cResPart)]), fixup, extrn, Entry, offset, decoded_length);
+                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset, decoded_length);
 
                         if (ret) return ret;
 
@@ -478,9 +512,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 {
                     if (ud_obj.pfx_seg != UD_NONE)
                     {
-                        //strcpy(cResPart, "ACTION_CALL\n");
-                        cResPart[0] = 0;
-                        ret = SR_disassemble_remove_segment(ud_insn_asm(&ud_obj), &(cResPart[strlen(cResPart)]), ud_obj.pfx_seg);
+                        ret = SR_disassemble_remove_segment(ud_insn_asm(&ud_obj), cResPart, ud_obj.pfx_seg);
 
                         if (ret) return ret;
 
@@ -507,9 +539,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         if (ud_obj.operand[0].type == UD_OP_MEM &&
                             ud_obj.br_far)
                         {
-                            //strcpy(cResPart, "ACTION_CALL\n");
-                            cResPart[0] = 0;
-                            ret = SR_disassemble_convert_farcall(ud_insn_asm(&ud_obj), &(cResPart[strlen(cResPart)]));
+                            ret = SR_disassemble_convert_farcall(ud_insn_asm(&ud_obj), cResPart);
 
                             if (ret) return ret;
 
@@ -521,8 +551,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         }
                         else
                         {
-                            //sprintf(cResult, "%s%s","ACTION_CALL\n", ud_insn_asm(&ud_obj));
-                            sprintf(cResult, "%s", ud_insn_asm(&ud_obj));
+                            strcpy(cResult, ud_insn_asm(&ud_obj));
                             output->str = strdup(cResult);
                         }
                     }
@@ -551,10 +580,8 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
 
-                // this won't work for retf 0xfffc or higher
-                strcpy(cResult, "push dword [esp+8]\npopfd\nretn 8");
-
-                output->str = strdup(cResult);
+                // the llasm translator translates iretd itself
+                output->str = strdup(ud_insn_asm(&ud_obj));
 
                 finished = 1;
 
@@ -576,25 +603,19 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             case UD_Ijo:
             case UD_Ijno:
             case UD_Ijb:
-            //case UD_Ijnb:
             case UD_Ijz:
             case UD_Ijnz:
             case UD_Ijbe:
-            //case UD_Ijnbe:
             case UD_Ijs:
             case UD_Ijns:
             case UD_Ijp:
             case UD_Ijnp:
             case UD_Ijl:
-            //case UD_Ijnl:
             case UD_Ijle:
-            //case UD_Ijnle:
             case UD_Ija:
             case UD_Ijae:
             case UD_Ijg:
             case UD_Ijge:
-            //case UD_Ijc:
-            //case UD_Ijnc:
                 cur_cjump_length = decoded_length;
 
                 if (prev_cjump_length)
@@ -619,18 +640,15 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                    )
                 {
                     uint_fast32_t address;
-                    //int backward;
                     int jumptype;
 
                     if (ud_obj.operand[0].size == 32)
                     {
-                        //backward = (ud_obj.operand[0].lval.sdword < 0)?1:0;
                         address = ud_obj.operand[0].lval.sdword + (uint_fast32_t) ud_obj.pc;
                         jumptype = 0;
                     }
                     else
                     {
-                        //backward = (ud_obj.operand[0].lval.sbyte < 0)?1:0;
                         address = ud_obj.operand[0].lval.sbyte + (uint_fast32_t) ud_obj.pc;
                         jumptype = ((ud_obj.mnemonic == UD_Ijcxz) || (ud_obj.mnemonic == UD_Ijecxz) || (ud_obj.mnemonic == UD_Ijrcxz))?2:1;
                     }
@@ -642,17 +660,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         SR_disassemble_add_address(Entry, address);
                     }
 
-                    //if (backward)
-                    //{
-                    //    strcpy(cResult, "ACTION_CONDITIONAL_JUMP_BACKWARD\n");
-                    //}
-                    //else
-                    //{
-                    //    strcpy(cResult, "ACTION_CONDITIONAL_JUMP_FORWARD\n");
-                    //}
-                    cResult[0] = 0;
-
-                    ret = SR_disassemble_convert_cjump(&(cResult[strlen(cResult)]), ((jumptype == 0)?" near":((jumptype == 1)?" short":"")), address, extrn);
+                    ret = SR_disassemble_convert_cjump(cResult, ((jumptype == 0)?" near":((jumptype == 1)?" short":"")), address, extrn);
 
                     if (ret) return ret;
 
@@ -682,50 +690,28 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                    )
                 {
                     uint_fast32_t address;
-                    //int backward, shortjump;
 
                     if (ud_obj.operand[0].size == 32)
                     {
-                        //shortjump = 0;
-                        //backward = (ud_obj.operand[0].lval.sdword < 0)?1:0;
                         address = ud_obj.operand[0].lval.sdword + (uint_fast32_t) ud_obj.pc;
                     }
                     else
                     {
-                        //shortjump = 1;
-                        //backward = (ud_obj.operand[0].lval.sbyte < 0)?1:0;
                         address = ud_obj.operand[0].lval.sbyte + (uint_fast32_t) ud_obj.pc;
                     }
 
                     extrn = SR_disassemble_find_proc(Entry, address);
 
-                    //if (shortjump)
-                    //{
-                    //    if (backward)
-                    //    {
-                    //        strcpy(cResult, "ACTION_UNCONDITIONAL_SHORT_JUMP_BACKWARD\n");
-                    //    }
-                    //    else
-                    //    {
-                    //        strcpy(cResult, "ACTION_UNCONDITIONAL_SHORT_JUMP_FORWARD\n");
-                    //    }
-                    //}
-                    //else
-                    //{
-                    //    strcpy(cResult, "ACTION_UNCONDITIONAL_JUMP\n");
-                    //}
-                    cResult[0] = 0;
-
                     if (extrn != NULL)
                     {
-                        sprintf(&(cResult[strlen(cResult)]), "jmp %s", extrn->proc);
+                        sprintf(cResult, "jmp %s", extrn->proc);
                     }
                     else
                     {
                         SR_disassemble_add_address(Entry, address);
 
                         SR_get_label(cLabel, address);
-                        sprintf(&(cResult[strlen(cResult)]), "jmp %s%s", ((ud_obj.operand[0].size == 32)?"":"short "), cLabel);
+                        sprintf(cResult, "jmp %s%s", ((ud_obj.operand[0].size == 32)?"":"short "), cLabel);
                     }
 
 
@@ -761,9 +747,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                     }
                     else
                     {
-                        //strcpy(cResPart, "ACTION_UNCONDITIONAL_JUMP\n");
-                        cResPart[0] = 0;
-                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), &(cResPart[strlen(cResPart)]), fixup, extrn, Entry, offset, decoded_length);
+                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset, decoded_length);
 
                         if (ret) return ret;
 
@@ -780,7 +764,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                             output->str = strdup(cResPart);
                         }
                     }
-
 #ifdef DISPLAY_DISASSEMBLY
                     printf("\t%s\n", output->str);
 #endif
@@ -790,9 +773,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 {
                     if (ud_obj.pfx_seg != UD_NONE)
                     {
-                        //strcpy(cResult, "ACTION_UNCONDITIONAL_JUMP\n");
-                        cResult[0] = 0;
-                        ret = SR_disassemble_remove_segment(ud_insn_asm(&ud_obj), &(cResult[strlen(cResult)]), ud_obj.pfx_seg);
+                        ret = SR_disassemble_remove_segment(ud_insn_asm(&ud_obj), cResult, ud_obj.pfx_seg);
 
                         if (ret) return ret;
 
@@ -804,8 +785,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                     }
                     else
                     {
-                        //sprintf(cResult, "%s%s","ACTION_UNCONDITIONAL_JUMP\n", ud_insn_asm(&ud_obj));
-                        sprintf(cResult, "%s", ud_insn_asm(&ud_obj));
+                        strcpy(cResult, ud_insn_asm(&ud_obj));
                         output->str = strdup(cResult);
                     }
                 }
@@ -824,10 +804,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 
             case UD_Iloop:
             case UD_Iloope:
-            //case UD_Iloopn:
             case UD_Iloopne:
-            //case UD_Iloopnz:
-            //case UD_Iloopz:
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
                 bound = section_bound_list_Insert(Entry, offset + decoded_length);
@@ -839,9 +816,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                    )
                 {
                     uint_fast32_t address;
-                    //int backward;
 
-                    //backward = (ud_obj.operand[0].lval.sbyte < 0)?1:0;
                     address = ud_obj.operand[0].lval.sbyte + (uint_fast32_t) ud_obj.pc;
 
                     extrn = SR_disassemble_find_proc(Entry, address);
@@ -851,17 +826,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         SR_disassemble_add_address(Entry, address);
                     }
 
-                    //if (backward)
-                    //{
-                    //    strcpy(cResult, "ACTION_LOOP_BACKWARD\n");
-                    //}
-                    //else
-                    //{
-                    //    strcpy(cResult, "ACTION_LOOP_FORWARD\n");
-                    //}
-                    cResult[0] = 0;
-
-                    ret = SR_disassemble_convert_cjump(&(cResult[strlen(cResult)]), "", address, extrn);
+                    ret = SR_disassemble_convert_cjump(cResult, "", address, extrn);
 
                     if (ret) return ret;
 
@@ -914,9 +879,10 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                             intno = ud_obj.operand[0].lval.ubyte;
                         }
 
-                        if ((intno == 3) || (intno == 6))
+                        // the comment of int 3 and int 6: the instruction under Windows, the x86_int call under DOS
+                        if (!SR_PLATFORM_DOS && ((intno == 3) || (intno == 6)))
                         {
-                            sprintf(cResult, "%s", ud_insn_asm(&ud_obj));
+                            strcpy(cResult, ud_insn_asm(&ud_obj));
                         }
                         else
                         {
@@ -1096,19 +1062,16 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             case UD_Iseto:
             case UD_Isetno:
             case UD_Isetb:
-            //case UD_Isetnb:
+            case UD_Isetae:
             case UD_Isetz:
             case UD_Isetnz:
             case UD_Isetbe:
-            //case UD_Isetnbe:
             case UD_Isets:
             case UD_Isetns:
             case UD_Isetp:
             case UD_Isetnp:
             case UD_Isetl:
-            //case UD_Isetnl:
             case UD_Isetle:
-            //case UD_Isetnle:
             case UD_Iseta:
             case UD_Isetge:
             case UD_Isetg:
@@ -1444,17 +1407,20 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 #endif
                     break;
                 }
-
                 if (fixup != NULL)
                 {
-                    if (fixup->type != FT_NORMAL && fixup->type != FT_IMAGEBASE)
+                    if (fixup->type == FT_SELFREL)
                     {
                         return -50;
                     }
                     else
                     {
-                        if (((ud_obj.operand[0].type == UD_OP_IMM && ud_obj.operand[0].size == 32) || ud_obj.operand[0].type == UD_OP_MEM) ||
-                            ((ud_obj.operand[1].type == UD_OP_IMM && ud_obj.operand[1].size == 32) || ud_obj.operand[1].type == UD_OP_MEM))
+                        int fixuplen8;
+
+                        fixuplen8 = (fixup->type == FT_NORMAL || fixup->type == FT_SELFREL || fixup->type == FT_IMAGEBASE)?32:16;
+
+                        if (((ud_obj.operand[0].type == UD_OP_IMM && ud_obj.operand[0].size == fixuplen8) || ud_obj.operand[0].type == UD_OP_MEM) ||
+                            ((ud_obj.operand[1].type == UD_OP_IMM && ud_obj.operand[1].size == fixuplen8) || ud_obj.operand[1].type == UD_OP_MEM))
                         {
                             if (fixup->type != FT_IMAGEBASE)
                             {
@@ -1580,14 +1546,14 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         printf("\t%s\n", output->str);
 #endif
                     }
-                    /*else
-                    if (ud_obj.mnemonic == UD_Ifldlpi)
+                    else
+                    if (ud_obj.mnemonic == UD_Ifldpi)
                     {
                         output->str = strdup("fldpi");
 #ifdef DISPLAY_DISASSEMBLY
                         printf("\t%s\n", output->str);
 #endif
-                    }*/
+                    }
                     else
                     {
                         if (ud_obj.pfx_seg != UD_NONE)
