@@ -26,7 +26,6 @@
 #define _SR_DEFS_H_INCLUDED_
 
 #include <stdint.h>
-#include "SR_platform.h"
 #if defined(USE_JUDY)
     #if defined(_MSC_VER)
         #define JU_WIN

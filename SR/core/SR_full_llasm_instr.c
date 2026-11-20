@@ -5837,7 +5837,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[1].size == 32 &&
                         fixup[1] == NULL &&
                         (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI) &&
-                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                        !platform_dos && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov reg, fs:[const]
@@ -5852,7 +5852,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[1].lval.udword == 0 &&
                         fixup[1] == NULL &&
                         (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI) &&
-                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                        !platform_dos && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov reg, fs:[reg]
@@ -6053,7 +6053,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         fixup[1] == NULL &&
                         ud_obj.operand[1].type == UD_OP_REG &&
                         ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
-                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                        !platform_dos && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov fs:[const], reg
@@ -6068,7 +6068,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         fixup[1] == NULL &&
                         ud_obj.operand[1].type == UD_OP_REG &&
                         ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
-                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                        !platform_dos && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov fs:[reg], reg
@@ -6758,7 +6758,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[0].index == UD_NONE &&
                         ud_obj.operand[0].size == 32 &&
                         fixup[0] == NULL &&
-                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                        !platform_dos && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // pop dword fs:[const]
@@ -6892,7 +6892,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[0].index == UD_NONE &&
                         ud_obj.operand[0].size == 32 &&
                         fixup[0] == NULL &&
-                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                        !platform_dos && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // push dword fs:[const]

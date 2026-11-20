@@ -490,7 +490,7 @@ int SR_disassemble_find_noret(uint_fast32_t address)
         }
 
         // the analysis knows the termination of DOS only
-        if (!SR_PLATFORM_DOS || section[SecNum].type != ST_CODE) return 0;
+        if (!platform_dos || section[SecNum].type != ST_CODE) return 0;
 
         verdict = noret_verdict_find((uint32_t) address);
         if (verdict < 0)

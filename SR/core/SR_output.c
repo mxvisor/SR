@@ -443,7 +443,7 @@ int SR_write_output(const char *fname)
 
 
     // a blank line before the imports of a PE (an LE has no imports, and the DOS line never had it)
-    if (!SR_PLATFORM_DOS)
+    if (!platform_dos)
     {
         fprintf(EF.fout, "\n");
     }
@@ -492,7 +492,7 @@ int SR_write_output(const char *fname)
         }
 
         // the image base of a PE, for the FT_IMAGEBASE fixups (an LE has none)
-        if ((EF.Entry == 0) && !SR_PLATFORM_DOS)
+        if ((EF.Entry == 0) && !platform_dos)
         {
             fprintf(EF.fout, "dlabel imagebase1000\n");
         }

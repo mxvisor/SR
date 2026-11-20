@@ -385,6 +385,36 @@ static void find_int_stub_table(void)
 	fprintf(stderr, "Warning: int_stub_table: no table of the stubs `int N / ret`\n");
 }
 
+// The format of the input, by its signature: a PE executable of Windows
+// ("PE\0\0" where the MZ header's e_lfanew points) or else an LE executable of
+// DOS, which the LE loader checks itself (a bound one is behind a stub or a
+// chain of BW headers). A file that cannot be read goes to the LE loader too,
+// which says so.
+static int is_pe_file(const char *fname)
+{
+	FILE *f;
+	uint8_t mz[0x40], pe[4];
+	uint32_t lfanew;
+	int ret;
+
+	if (fname == NULL) return 0;
+	f = fopen(fname, "rb");
+	if (f == NULL) return 0;
+
+	ret = 0;
+	if ((fread(mz, 1, sizeof(mz), f) == sizeof(mz)) && (mz[0] == 'M') && (mz[1] == 'Z'))
+	{
+		lfanew = mz[0x3c] | (mz[0x3d] << 8) | (mz[0x3e] << 16) | ((uint32_t)mz[0x3f] << 24);
+		if ((fseek(f, (long)lfanew, SEEK_SET) == 0) && (fread(pe, 1, sizeof(pe), f) == sizeof(pe)))
+		{
+			ret = (pe[0] == 'P') && (pe[1] == 'E') && (pe[2] == 0) && (pe[3] == 0);
+		}
+	}
+
+	fclose(f);
+	return ret;
+}
+
 static void initialize_values(void)
 {
 	num_sections = 0;
@@ -401,8 +431,8 @@ static void initialize_values(void)
 	ebp_dword_aligned = 0;
 	code_writable = 0;
 	code_object_mask = 0;
-	action_macros = SR_PLATFORM_DOS;
-	exact_push16 = !SR_PLATFORM_DOS;
+	action_macros = platform_dos;
+	exact_push16 = !platform_dos;
 	int_stub_table = 0;
 	int_stub_found = 0;
 	int_stub_section = 0;
@@ -431,6 +461,17 @@ int main (int argc, char *argv[])
 
 	fprintf(stderr, "Output type: LLasm version\n");
 
+	// the input's format sets the defaults of SR.cfg, so it is known first
+	input_name = NULL;
+	for (ret = 1; ret < argc; ret++)
+	{
+		if (argv[ret][0] != '-')
+		{
+			input_name = argv[ret];
+			break;
+		}
+	}
+	platform_dos = !is_pe_file(input_name);
 
 	initialize_values();
 
@@ -440,8 +481,8 @@ int main (int argc, char *argv[])
 	fprintf(stderr, "ebp dword aligned: %s\n", (ebp_dword_aligned)?"yes":"no");
 	fprintf(stderr, "code writable: %s\n", (code_writable)?"yes":"no");
 	fprintf(stderr, "code objects (extra): 0x%x\n", (unsigned int)code_object_mask);
-	if (action_macros != SR_PLATFORM_DOS) fprintf(stderr, "action macros: %s\n", (action_macros)?"yes":"no");
-	if (exact_push16 == SR_PLATFORM_DOS) fprintf(stderr, "exact 16-bit push/pop: %s\n", (exact_push16)?"yes":"no");
+	if (action_macros != platform_dos) fprintf(stderr, "action macros: %s\n", (action_macros)?"yes":"no");
+	if (exact_push16 == platform_dos) fprintf(stderr, "exact 16-bit push/pop: %s\n", (exact_push16)?"yes":"no");
 	if (int_stub_table) fprintf(stderr, "int stub table: yes\n");
 	if (global_prefix[0]) fprintf(stderr, "global prefix: %s\n", global_prefix);
 	if (self_modifying_code) fprintf(stderr, "self-modifying code: yes\n");
@@ -489,11 +530,14 @@ int main (int argc, char *argv[])
 	write_log_time(stderr);
 	fprintf(stderr, "Loading EXE file...\n");
 
-#if SR_PLATFORM_DOS
-	ret = SR_LoadFile(input_name);
-#else
-	ret = SRW_LoadFile(input_name);
-#endif
+	if (platform_dos)
+	{
+		ret = SR_LoadFile(input_name);
+	}
+	else
+	{
+		ret = SRW_LoadFile(input_name);
+	}
 	if (ret != 0)
 	{
 		fprintf(stderr, "Error: %i\n", ret);

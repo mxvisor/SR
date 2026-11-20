@@ -78,17 +78,13 @@ if judy:
     if 'JUDY_LIB' in os.environ:
         env.Append(LIBPATH = [os.environ['JUDY_LIB']])
 
-# One tree, two programs: the core with the frontend of LE executables (DOS)
-# is SR.exe, the core with the frontend of PE executables (Windows) is SRW.exe.
-# Each has its own objects, built with its SR_PLATFORM_DOS.
-for program, platform_dos, frontend in (('SR.exe', 1, 'le'), ('SRW.exe', 0, 'pe')):
-    build_dir = 'build/' + frontend
-    penv = env.Clone()
-    penv.Append(CPPDEFINES = [('SR_PLATFORM_DOS', platform_dos)])
-    penv.Append(CPPPATH = ['core'])
-    penv.VariantDir(build_dir, '.', duplicate = 0)
-    sources = (Glob(build_dir + '/core/*.c') + Glob(build_dir + '/frontends/' + frontend + '/*.c')
-               + Glob(build_dir + '/' + udis86_path + '/libudis86/*.c'))
-    if not judy:
-        sources = sources + Glob(build_dir + '/core/*.cpp')
-    penv.Program(program, sources)
+# One program for both formats: the core, the frontend of LE executables (DOS)
+# and the frontend of PE executables (Windows). SR_main.c picks the frontend
+# by the signature of the input.
+env.Append(CPPPATH = ['core'])
+sources = (Glob('core/*.c') + Glob('frontends/le/*.c') + Glob('frontends/pe/*.c')
+           + Glob(udis86_path + '/libudis86/*.c'))
+if not judy:
+    sources = sources + Glob('core/*.cpp')
+
+env.Program('SR.exe', sources)

@@ -54,7 +54,7 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
             break;
         case UD_R_FS:
             seg = "fs:";
-            if (!SR_PLATFORM_DOS)
+            if (!platform_dos)
             {
                 fprintf(stderr, "Error: unsupported fs: prefix - 0x%x - %s\n", (unsigned int) ud_insn_off(&ud_obj), ostr);
                 return -101;
@@ -62,7 +62,7 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
             break;
         case UD_R_GS:
             seg = "gs:";
-            if (!SR_PLATFORM_DOS)
+            if (!platform_dos)
             {
                 fprintf(stderr, "Error: unsupported gs: prefix - 0x%x - %s\n", (unsigned int) ud_insn_off(&ud_obj), ostr);
                 return -102;
@@ -70,7 +70,7 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
             break;
         default:
             seg = NULL;
-            if (!SR_PLATFORM_DOS) return -100;
+            if (!platform_dos) return -100;
     }
 
     if (seg != NULL)
@@ -90,7 +90,7 @@ int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
         }
         else
         {
-            if (!SR_PLATFORM_DOS) return -105;
+            if (!platform_dos) return -105;
             strcpy(dst, ostr);
         }
 

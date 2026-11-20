@@ -477,7 +477,7 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
-    if (SR_PLATFORM_DOS)
+    if (platform_dos)
     {
         replace_data *replace;
         output_data *output;

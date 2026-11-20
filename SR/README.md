@@ -8,7 +8,7 @@ The generated assembler version requires additional files to compile and run. Th
 
 The utility uses files from [udis86](http://udis86.sourceforge.net/ "Udis86 Disassembler Library for x86 / x86-64") library (version 1.7.2) -- the source is in the *udis86-1.7.2* subdirectory.
 
-The utility can be built using [scons](http://scons.org/ "SCons: A software construction tool") -- the result is two executable files: *SR.exe* for DOS executables and *SRW.exe* for Windows executables. The code shared by both is in the *core* subdirectory, the loaders of the two formats are in *frontends/le* and *frontends/pe*.
+The utility can be built using [scons](http://scons.org/ "SCons: A software construction tool") -- the result is an executable file *SR.exe*. It reads both formats and tells them by the signature of the file. The code shared by both is in the *core* subdirectory, the loaders of the two formats are in *frontends/le* and *frontends/pe*.
 
 The utility uses c++ containers by default or optionally [Judy](http://judy.sourceforge.net/ "Judy Arrays Web Page") library.
 
