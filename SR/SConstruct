@@ -22,7 +22,7 @@
 
 import os
 
-udis86_path = './udis86-1.7.2/'
+udis86_path = 'udis86-1.7.2'
 
 # set help text
 vars = Variables('custom.py')
@@ -78,8 +78,17 @@ if judy:
     if 'JUDY_LIB' in os.environ:
         env.Append(LIBPATH = [os.environ['JUDY_LIB']])
 
-sources = Glob('*.c') + Glob(udis86_path + '/libudis86/*.c')
-if not judy:
-    sources = sources + Glob('*.cpp')
-
-env.Program('SR.exe', sources)
+# One tree, two programs: the core with the frontend of LE executables (DOS)
+# is SR.exe, the core with the frontend of PE executables (Windows) is SRW.exe.
+# Each has its own objects, built with its SR_PLATFORM_DOS.
+for program, platform_dos, frontend in (('SR.exe', 1, 'le'), ('SRW.exe', 0, 'pe')):
+    build_dir = 'build/' + frontend
+    penv = env.Clone()
+    penv.Append(CPPDEFINES = [('SR_PLATFORM_DOS', platform_dos)])
+    penv.Append(CPPPATH = ['core'])
+    penv.VariantDir(build_dir, '.', duplicate = 0)
+    sources = (Glob(build_dir + '/core/*.c') + Glob(build_dir + '/frontends/' + frontend + '/*.c')
+               + Glob(build_dir + '/' + udis86_path + '/libudis86/*.c'))
+    if not judy:
+        sources = sources + Glob(build_dir + '/core/*.cpp')
+    penv.Program(program, sources)

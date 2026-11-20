@@ -25,9 +25,11 @@
 #if !defined(_SR_PLATFORM_H_INCLUDED_)
 #define _SR_PLATFORM_H_INCLUDED_
 
-// The platform of the executables this program reads: 1 in SR/ (LE executables
-// of DOS), 0 in SRW/ (PE executables of Windows). The one file of the two trees
-// that stays different until they are one program.
-#define SR_PLATFORM_DOS 1
+// The platform of the executables this program reads: 1 for SR.exe (LE
+// executables of DOS), 0 for SRW.exe (PE executables of Windows). SConstruct
+// builds both from this one tree and gives each its value.
+#if !defined(SR_PLATFORM_DOS)
+#error SR_PLATFORM_DOS is not defined: build with SConstruct
+#endif
 
 #endif
