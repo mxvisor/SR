@@ -3361,7 +3361,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("add esi, esi, tmp3\n");
                         OUTPUT_STRING("add edi, edi, tmp3\n");
 
-                        SR_llasm_helper_add_8l(UD_Icmp, LR_TMP3, LR_TMP1, LR_TMP2, 0);
+                        SR_llasm_helper_add_8l(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
                     else
                     {
@@ -3401,7 +3401,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("load16z tmp1, tmp1, 1\n");
                         OUTPUT_STRING("load16z tmp2, tmp2, 1\n");
 
-                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP3, LR_TMP1, LR_TMP2, 0);
+                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
 
                     OUTPUT_STRING("endif\n");
@@ -3417,7 +3417,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("add esi, esi, tmp3\n");
                         OUTPUT_STRING("add edi, edi, tmp3\n");
 
-                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP3, LR_TMP1, LR_TMP2, 0);
+                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
                     else
                     {
@@ -3456,7 +3456,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("load tmp1, tmp1, 1\n");
                         OUTPUT_STRING("load tmp2, tmp2, 1\n");
 
-                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP3, LR_TMP1, LR_TMP2, 0);
+                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
 
                     OUTPUT_STRING("endif\n");
@@ -3472,7 +3472,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("add esi, esi, tmp3\n");
                         OUTPUT_STRING("add edi, edi, tmp3\n");
 
-                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP3, LR_TMP1, LR_TMP2, 0);
+                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
                     else
                     {
