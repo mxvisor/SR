@@ -88,6 +88,81 @@ output_data *SR_disassemble_offset_init_output(unsigned int SecNum, uint_fast32_
 
 /* ************************************************************************** */
 
+static void SR_disassemble_ignore_instructions(Word_t Index, int Value, void *data)
+{
+#define DATA ((unsigned int)(uintptr_t) data)
+
+    int index;
+
+    if (Index + Value == section[DATA].size)
+    {
+        Value++;
+    }
+
+    for (index = Value - 1; index >= 0; index--)
+    {
+        section_output_list_Delete(DATA, Index + index);
+        section_bound_list_Delete(DATA, Index + index);
+        section_entry_list_Delete(DATA, Index + index);
+        section_export_list_Delete(DATA, Index + index);
+    }
+
+    if (Index + Value > section[DATA].size)
+    {
+        output_data *output;
+
+        output = section_output_list_FindEntryEqualOrLower(DATA, section[DATA].size);
+
+        if (output != NULL)
+        {
+            output = section_output_list_Insert(DATA, output->ofs + output->len + 1);
+            if ( output != NULL )
+            {
+                output->type = OT_NONE;
+                output->has_label = 1;
+                output->len = (uint_fast32_t) -1;
+            }
+        }
+    }
+
+#undef DATA
+}
+
+/* a replacement whose last line is endp ends its procedure (its own tcall
+ * before it): no code follows it but what something else reaches */
+static int SR_replacement_ends_flow(const char *instr)
+{
+    const char *last;
+    size_t length;
+
+    if (instr == NULL) return 0;
+    length = strlen(instr);
+    while (length != 0 && (instr[length - 1] == ' ' || instr[length - 1] == '\t' || instr[length - 1] == '\n')) length--;
+    last = instr + length;
+    while (last != instr && last[-1] != '\n') last--;
+    while (*last == ' ' || *last == '\t') last++;
+    return (instr + length - last == 4 && strncmp(last, "endp", 4) == 0)?1:0;
+}
+
+/* a label of the data that only a replacement names (no relocation points
+ * there): the address after a call whose callee takes its return address */
+static void SR_label_replacement_data(replace_data *item, void *data)
+{
+    const char *pos;
+    unsigned int address;
+    uint_fast32_t SecNum, RelAdr;
+    output_data *output;
+
+    (void) data;
+    for (pos = strstr(item->instr, "loc_"); pos != NULL; pos = strstr(pos + 4, "loc_"))
+    {
+        if (sscanf(pos + 4, "%X", &address) != 1) continue;
+        if (!SR_get_section_reladr(address, &SecNum, &RelAdr)) continue;
+        output = section_output_list_FindEntryEqual(SecNum, RelAdr);
+        if (output != NULL && output->type != OT_INSTRUCTION) output->has_label = 1;
+    }
+}
+
 static void SR_disassemble_replace_instructions(replace_data *item, void *data)
 {
     output_data *output;
@@ -105,7 +180,11 @@ static void SR_disassemble_replace_instructions(replace_data *item, void *data)
         if (bound != NULL) bound->begin = 1;
     }
 
-    if (section[DATA].type == ST_CODE)
+    // a replacement that ends its procedure (endp) does not continue after the
+    // replaced bytes: what follows them is code only when something else reaches
+    // it (a call whose callee takes its return address for the address of the
+    // data after the call)
+    if (section[DATA].type == ST_CODE && !SR_replacement_ends_flow(item->instr))
     {
         section_entry_list_Insert(DATA, item->ofs + item->length);
         bound = section_bound_list_Insert(DATA, item->ofs + item->length);
@@ -172,7 +251,18 @@ static void SR_disassemble_create_aligns_code(output_data *item, void *data)
         {
             if (item->has_label && item->align == 0 && (item->ofs & 0x03) == 0)
             {
-                item->align = 4;
+                if ((item->ofs & 0x0f) == 0)
+                {
+                    item->align = 16;
+                }
+                else if ((item->ofs & 0x07) == 0)
+                {
+                    item->align = 8;
+                }
+                else
+                {
+                    item->align = 4;
+                }
 
                 // remove nops before alignment
                 SR_remove_nops(DATA->Entry, DATA->begin_ofs, item->ofs);
@@ -1019,6 +1109,7 @@ int SR_full_disassembly(void)
 
 
 
+#if SR_PLATFORM_DOS
     replace = section_replace_list_FindEntryEqualOrLower(ESPObjectNum, ESP - 1);
     if ((replace == NULL) || (replace->ofs + replace->length < ESP))
     {
@@ -1027,9 +1118,11 @@ int SR_full_disassembly(void)
             section_alias_list_Insert(ESPObjectNum, ESP, "stack_start");
         }
     }
+#endif
 
     for (index = 0; index < num_sections; index++)
     {
+        section_ignored_list_ForEach(index, &SR_disassemble_ignore_instructions, (void *)(uintptr_t) index);
         section_replace_list_ForEach(index, &SR_disassemble_replace_instructions, (void *)(uintptr_t) index);
     }
 
@@ -1095,6 +1188,12 @@ int SR_full_disassembly(void)
         ER.isregion = -1;
 
         section_output_list_ForEach(index, &SR_disassemble_create_aligns_data, (void *) &ER);
+    }
+
+    // the data an instruction replacement names (loc_X in its text) gets a label
+    for (index = 0; index < num_sections; index++)
+    {
+        section_replace_list_ForEach(index, &SR_label_replacement_data, NULL);
     }
 
     // create regions from bounds
