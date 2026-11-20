@@ -130,10 +130,9 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
                 free(output->str);
                 output->str = newstr;
 
-                if (!SR_PLATFORM_DOS && last_instruction > 0)
+                if (last_instruction > 0)
                 {
                     // the commented out instruction ends the region: control flows on to the next one
-                    // (only SRW so far: in SR it changes the code of the DOS ports)
                     char cLabel[32], *tail;
                     size_t used = strlen(output->str);
                     output_data *next_output = section_output_list_FindEntryEqual(Entry, cur_ofs + output->len + 1);
@@ -154,7 +153,7 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
                 }
             }
 
-            if (!SR_PLATFORM_DOS) last_instruction = 0;
+            last_instruction = 0;
         }
         else
         {
