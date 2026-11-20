@@ -6716,17 +6716,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
                     {
-                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
-                        if (SR_PLATFORM_DOS)
-                        {
-                            OUTPUT_STRING("POP tmp1\n");
-                        }
-                        else
-                        {
-                            // pop r16: the stack pointer changes by 2
-                            OUTPUT_STRING("load16z tmp1, esp, 1\n");
-                            OUTPUT_STRING("add esp, esp, 2\n");
-                        }
+                        // 16 bits on the stack: esp moves by 4 (by 2 with exact_push16, above)
+                        OUTPUT_STRING("POP tmp1\n");
                         OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                     }
                 }
@@ -6756,16 +6747,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
-                        if (SR_PLATFORM_DOS)
-                        {
-                            OUTPUT_STRING("POP tmp1\n");
-                        }
-                        else
-                        {
-                            OUTPUT_STRING("load16z tmp1, esp, 1\n");
-                            OUTPUT_STRING("add esp, esp, 2\n");
-                        }
+                        // 16 bits on the stack: esp moves by 4 (by 2 with exact_push16, above)
+                        OUTPUT_STRING("POP tmp1\n");
 
                         SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
                     }
@@ -6790,8 +6773,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             {
                 /* all flags modified (low 16 bits) */
 
-                // the DOS line pops 4 bytes, as its pushfw pushes them (and push/pop of a 16-bit register), 2 with exact_push16
-                OUTPUT_STRING((SR_PLATFORM_DOS && !exact_push16)?"POPFD\n":"POPFW\n");
+                // 4 bytes, as pushfw pushes them (2 with exact_push16)
+                OUTPUT_STRING((exact_push16)?"POPFW\n":"POPFD\n");
             }
             break;
         case UD_Ipopfd:
@@ -6867,17 +6850,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else
                         {
-                            // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
-                            if (SR_PLATFORM_DOS)
-                            {
-                                OUTPUT_PARAMSTRING("PUSH %s\n", X862LLSTR(ud_obj.operand[0].base));
-                            }
-                            else
-                            {
-                                // push r16: the stack pointer changes by 2
-                                OUTPUT_STRING("sub esp, esp, 2\n");
-                                OUTPUT_PARAMSTRING("store16 %s, esp, 1\n", X862LLSTR(ud_obj.operand[0].base));
-                            }
+                            // 16 bits on the stack: esp moves by 4 (by 2 with exact_push16, above)
+                            OUTPUT_PARAMSTRING("PUSH %s\n", X862LLSTR(ud_obj.operand[0].base));
                         }
                     }
                 }
@@ -6909,16 +6883,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
 
-                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
-                        if (SR_PLATFORM_DOS)
-                        {
-                            OUTPUT_STRING("PUSH tmp1\n");
-                        }
-                        else
-                        {
-                            OUTPUT_STRING("sub esp, esp, 2\n");
-                            OUTPUT_STRING("store16 tmp1, esp, 1\n");
-                        }
+                        // 16 bits on the stack: esp moves by 4 (by 2 with exact_push16, above)
+                        OUTPUT_STRING("PUSH tmp1\n");
                     }
                 }
                 else if (fixup[0] == NULL &&
@@ -6928,16 +6894,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[0]), SIGN_EXTEND);
 
-                    if (!SR_PLATFORM_DOS && ud_obj.opr_mode == 16)
-                    {
-                        // push imm16: the stack pointer changes by 2
-                        OUTPUT_STRING("sub esp, esp, 2\n");
-                        OUTPUT_PARAMSTRING("store16 0x%x, esp, 1\n", value & 0xffff);
-                    }
-                    else
-                    {
-                        OUTPUT_PARAMSTRING("PUSH 0x%x\n", value);
-                    }
+                    OUTPUT_PARAMSTRING("PUSH 0x%x\n", value);
                 }
                 else if (ud_obj.operand[0].type == UD_OP_IMM)
                 {
@@ -6970,8 +6927,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ipushfw:
             {
                 /* no flags affected */
-                // the DOS line pushes 4 bytes (as push of a 16-bit register), 2 with exact_push16
-                OUTPUT_STRING((SR_PLATFORM_DOS && !exact_push16)?"PUSHFD\n":"PUSHFW\n");
+                // 4 bytes, as a push of a 16-bit register (2 with exact_push16)
+                OUTPUT_STRING((exact_push16)?"PUSHFW\n":"PUSHFD\n");
             }
             break;
         case UD_Ircl:

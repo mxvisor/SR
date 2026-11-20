@@ -252,7 +252,8 @@ static void read_cfg(void)
              * push imm with the operand-size prefix) moves esp by 2, as the CPU
              * does, and not by 4.  Code that pairs them only (push cx ... pop cx)
              * works either way; code that takes the distance of a pointer from
-             * esp after such pushes needs it. */
+             * esp after such pushes needs it.  By default no for an LE (DOS),
+             * yes for a PE. */
             if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
             {
                 exact_push16 = 1;
@@ -401,7 +402,7 @@ static void initialize_values(void)
 	code_writable = 0;
 	code_object_mask = 0;
 	action_macros = SR_PLATFORM_DOS;
-	exact_push16 = 0;
+	exact_push16 = !SR_PLATFORM_DOS;
 	int_stub_table = 0;
 	int_stub_found = 0;
 	int_stub_section = 0;
@@ -440,7 +441,7 @@ int main (int argc, char *argv[])
 	fprintf(stderr, "code writable: %s\n", (code_writable)?"yes":"no");
 	fprintf(stderr, "code objects (extra): 0x%x\n", (unsigned int)code_object_mask);
 	if (action_macros != SR_PLATFORM_DOS) fprintf(stderr, "action macros: %s\n", (action_macros)?"yes":"no");
-	if (exact_push16) fprintf(stderr, "exact 16-bit push/pop: yes\n");
+	if (exact_push16 == SR_PLATFORM_DOS) fprintf(stderr, "exact 16-bit push/pop: %s\n", (exact_push16)?"yes":"no");
 	if (int_stub_table) fprintf(stderr, "int stub table: yes\n");
 	if (global_prefix[0]) fprintf(stderr, "global prefix: %s\n", global_prefix);
 	if (self_modifying_code) fprintf(stderr, "self-modifying code: yes\n");
