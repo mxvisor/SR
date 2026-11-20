@@ -879,8 +879,8 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                             intno = ud_obj.operand[0].lval.ubyte;
                         }
 
-                        // the comment of int 3 and int 6: the instruction under Windows, the x86_int call under DOS
-                        if (!SR_PLATFORM_DOS && ((intno == 3) || (intno == 6)))
+                        // the comment of int 3 and int 6 is the instruction itself
+                        if ((intno == 3) || (intno == 6))
                         {
                             strcpy(cResult, ud_insn_asm(&ud_obj));
                         }
