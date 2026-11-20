@@ -171,6 +171,34 @@ static INLINE int lltempreg(enum ll_regs reg) { return 0x0001fc00 & (1 << ( (uns
 
 #define LLTEMPREG(x) lltempreg(x)
 
+#define LR_MASK(x) (1u << (x))
+
+/* A helper given a register it trashes (// trashes ...), as its destination
+ * or a source, would give wrong code without a word: the result of cmps* in
+ * tmp3, which the add helpers trash (stage 80.M.3). It says so on stderr and
+ * sets llasm_register_error instead, and the instruction fails (error 8). */
+static int llasm_register_error;
+
+static void SR_llasm_check_trashed(const char *helper, unsigned int trashed, enum ll_regs dst, enum ll_regs src1, enum ll_regs src2)
+{
+    static const char *const what[3] = { "destination", "first source", "second source" };
+    enum ll_regs regs[3];
+    int index;
+
+    regs[0] = dst;
+    regs[1] = src1;
+    regs[2] = src2;
+
+    for (index = 0; index < 3; index++)
+    {
+        if ((regs[index] != LR_NONE) && (trashed & LR_MASK(regs[index])))
+        {
+            fprintf(stderr, "Error: %s: the %s is %s, which it trashes\n", helper, what[index], LLREGSTR(regs[index]));
+            llasm_register_error = 1;
+        }
+    }
+}
+
 enum madr_address_mode {
     MADR_REG      = 0,
     MADR_WRITE    = 1,
@@ -1359,12 +1387,14 @@ static void SR_disassemble_set_flags_AZSP(char *cResult, enum ll_regs res, enum 
     if ((res == opertmp) || (res == LR_TMP0) || (opertmp == LR_TMP0))
     {
         fprintf(stderr, "Error: calculate adjust/zero/sign/parity flag register error: %s, %s\n", LLREGSTR(res), LLREGSTR(opertmp));
+        llasm_register_error = 1;
         return;
     }
 
     if (((opersize != 8) && (opersize != 16) && (opersize != 32)) || ((opershift != 0) && (opershift != 8)) || ((opershift != 0) && (opersize != 8)))
     {
         fprintf(stderr, "Error: calculate adjust/zero/sign/parity flag opersize/opershift error: %i, %i\n", (unsigned int)opersize, (unsigned int)opershift);
+        llasm_register_error = 1;
         return;
     }
 
@@ -1844,6 +1874,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
     flags_write = *pflags_write;
     flags_read = *pflags_read;
     Tflags_to_write = flags_to_write;
+    llasm_register_error = 0;
 
 
     fixup[0] = NULL; fixup[1] = NULL; fixup[2] = NULL;
@@ -9715,6 +9746,13 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             fprintf(stderr, "Error: unknown instruction - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
 
             return 5;
+    }
+
+    if (llasm_register_error)
+    {
+            fprintf(stderr, "Error: llasm register error - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+
+            return 8;
     }
 
     if (cOutput[0] == 0)

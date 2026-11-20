@@ -33,6 +33,8 @@ static void SR_llasm_helper_adc_32(enum ud_mnemonic_code mnemonic, enum ll_regs 
     const char *instr;
     int32_t overflow_value;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, LR_NONE, src2);
+
     if (mnemonic == UD_Iadc)
     {
         instr = "add";
@@ -229,6 +231,8 @@ static void SR_llasm_helper_adc_16(enum ud_mnemonic_code mnemonic, enum ll_regs 
     const char *instr;
     int32_t overflow_value;
     enum ll_regs dstreg;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, LR_NONE, src2);
 
 #define uvalue ((uint32_t) value)
 
@@ -453,6 +457,8 @@ static void SR_llasm_helper_adc_8l(enum ud_mnemonic_code mnemonic, enum ll_regs 
     const char *instr;
     enum ll_regs src2reg, dstreg;
     int32_t value, overflow_value;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5) | LR_MASK(LR_TMP6), dst, LR_NONE, src2);
 
 #define src2shift src2shiftvalue
 #define uvalue src2shiftvalue
@@ -692,6 +698,8 @@ static int SR_llasm_helper_add_32(enum ud_mnemonic_code mnemonic, enum ll_regs d
     int32_t overflow_value;
     enum ll_regs origsrc;
     int retval;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, src1, src2);
 
     retval = 0;
 
@@ -934,6 +942,8 @@ static int SR_llasm_helper_add_16(enum ud_mnemonic_code mnemonic, enum ll_regs d
     int32_t overflow_value;
     enum ll_regs dstreg, origsrc;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, src1, src2);
+
 #define uvalue ((uint32_t) value)
 
     if ((mnemonic == UD_Icmp) && ((Tflags_to_write & FL_INST_MASK) == FL_INST_Z))
@@ -1161,6 +1171,8 @@ static int SR_llasm_helper_add_8l(enum ud_mnemonic_code mnemonic, enum ll_regs d
     const char *instr;
     enum ll_regs src2reg, dstreg, origsrc;
     int32_t value, overflow_value;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, src1, src2);
 
 #define src2shift src2shiftvalue
 #define uvalue src2shiftvalue
@@ -1412,6 +1424,8 @@ static int SR_llasm_helper_add_8h(enum ud_mnemonic_code mnemonic, enum ll_regs d
     const char *instr;
     int32_t value, overflow_value;
     enum ll_regs dstreg, origsrc;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, src1, src2);
 
 #define src2shift src2shiftvalue
 #define uvalue src2shiftvalue
@@ -1695,6 +1709,8 @@ static int SR_llasm_helper_and_32(enum ud_mnemonic_code mnemonic, enum ll_regs d
     int retval;
     int operation_skipped;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, src1, src2);
+
     if (mnemonic == UD_Ior)
     {
         instr = "or";
@@ -1785,6 +1801,8 @@ static int SR_llasm_helper_and_16(enum ud_mnemonic_code mnemonic, enum ll_regs d
 {
     const char *instr;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, src1, src2);
+
 #define uvalue ((uint32_t) value)
 
     if ((mnemonic == UD_Itest) && (((Tflags_to_write & FL_INST_MASK) == FL_INST_Z) || ((Tflags_to_write & FL_INST_MASK) == FL_INST_A)))
@@ -1871,6 +1889,8 @@ static int SR_llasm_helper_and_16(enum ud_mnemonic_code mnemonic, enum ll_regs d
 static int SR_llasm_helper_and_8l(enum ud_mnemonic_code mnemonic, enum ll_regs dst, enum ll_regs src1, enum ll_regs src2, unsigned int src2shiftvalue)
 {
     const char *instr;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, src1, src2);
 
 #define src2shift src2shiftvalue
 #define value src2shiftvalue
@@ -1991,6 +2011,8 @@ static int SR_llasm_helper_and_8l(enum ud_mnemonic_code mnemonic, enum ll_regs d
 static int SR_llasm_helper_and_8h(enum ud_mnemonic_code mnemonic, enum ll_regs dst, enum ll_regs src1, enum ll_regs src2, unsigned int src2shiftvalue)
 {
     const char *instr;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, src1, src2);
 
 #define src2shift src2shiftvalue
 #define value src2shiftvalue
@@ -2116,6 +2138,8 @@ static int SR_llasm_helper_dec_32(enum ud_mnemonic_code mnemonic, enum ll_regs d
     const char *instr, *condsufix;
     int retval;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     retval = 0;
 
     switch (Tflags_to_write & FL_INST_MASK)
@@ -2207,6 +2231,8 @@ static int SR_llasm_helper_dec_16(enum ud_mnemonic_code mnemonic, enum ll_regs d
     const char *instr;
     int retval;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     retval = 0;
 
     if ((Tflags_to_write & FL_INST_MASK) == FL_INST_Z)
@@ -2264,6 +2290,8 @@ static int SR_llasm_helper_dec_8(enum ud_mnemonic_code mnemonic, enum ll_regs ds
 {
     const char *instr;
     int retval;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
 
     retval = 0;
 
@@ -2336,6 +2364,8 @@ static int SR_llasm_helper_dec_8(enum ud_mnemonic_code mnemonic, enum ll_regs ds
 // trashes LR_TMP3, LR_TMP4
 static void SR_llasm_helper_neg_32(enum ll_regs dst)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     SR_disassemble_change_flags(pOutput, Tflags_to_write, 0, 0);
 
     if (Tflags_to_write & (FL_ADJUST | FL_OVERFLOW))
@@ -2366,6 +2396,8 @@ static void SR_llasm_helper_neg_32(enum ll_regs dst)
 // trashes LR_TMP3, LR_TMP4
 static void SR_llasm_helper_neg_16(enum ll_regs dst)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     SR_disassemble_change_flags(pOutput, Tflags_to_write, 0, 0);
 
     if (Tflags_to_write & (FL_ADJUST | FL_OVERFLOW))
@@ -2405,6 +2437,8 @@ static void SR_llasm_helper_neg_16(enum ll_regs dst)
 // trashes LR_TMP3, LR_TMP4
 static void SR_llasm_helper_neg_8(enum ll_regs dst, unsigned int dstshift)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     SR_disassemble_change_flags(pOutput, Tflags_to_write, 0, 0);
 
     if (Tflags_to_write & (FL_ADJUST | FL_OVERFLOW))
@@ -2450,8 +2484,11 @@ static void SR_llasm_helper_neg_8(enum ll_regs dst, unsigned int dstshift)
 }
 
 // rol, ror
+// trashes LR_TMP3, LR_TMP4
 static void SR_llasm_helper_rol_32(enum ud_mnemonic_code mnemonic, enum ll_regs dst, uint32_t value)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     if (value == 0) return;
 
     if ((Tflags_to_write & FL_CARRY) || ((Tflags_to_write & FL_OVERFLOW) && (value == 1)))
@@ -2511,8 +2548,11 @@ static void SR_llasm_helper_rol_32(enum ud_mnemonic_code mnemonic, enum ll_regs 
 }
 
 // rol, ror
+// trashes LR_TMP3, LR_TMP4
 static void SR_llasm_helper_rol_16(enum ud_mnemonic_code mnemonic, enum ll_regs dst, uint32_t value)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     if (value == 0) return;
 
     if ((Tflags_to_write & FL_CARRY) || ((Tflags_to_write & FL_OVERFLOW) && (value == 1)))
@@ -2590,8 +2630,11 @@ static void SR_llasm_helper_rol_16(enum ud_mnemonic_code mnemonic, enum ll_regs 
 }
 
 // rol, ror
+// trashes LR_TMP3, LR_TMP4
 static void SR_llasm_helper_rol_8(enum ud_mnemonic_code mnemonic, enum ll_regs dst, unsigned int dstshift, uint32_t value)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     if (value == 0) return;
 
     if ((Tflags_to_write & FL_CARRY) || ((Tflags_to_write & FL_OVERFLOW) && (value == 1)))
@@ -2722,6 +2765,8 @@ static void SR_llasm_helper_sal_32(enum ud_mnemonic_code mnemonic, enum ll_regs 
 {
     const char *instr;
 
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     if (mnemonic == UD_Isar) instr = "ashr";
     else if (mnemonic == UD_Ishr) instr = "lshr";
     else instr = "shl";
@@ -2799,6 +2844,8 @@ static void SR_llasm_helper_sal_32(enum ud_mnemonic_code mnemonic, enum ll_regs 
 // trashes LR_TMP4
 static void SR_llasm_helper_sal_16(enum ud_mnemonic_code mnemonic, enum ll_regs dst, uint32_t value)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     if ((Tflags_to_write & ~(FL_ADJUST | FL_OVERFLOW)) || ((Tflags_to_write & FL_OVERFLOW) && (value == 1)))
     {
         SR_disassemble_change_flags(pOutput, Tflags_to_write, 0, 0);
@@ -2940,6 +2987,8 @@ static void SR_llasm_helper_sal_16(enum ud_mnemonic_code mnemonic, enum ll_regs 
 // trashes LR_TMP4
 static void SR_llasm_helper_sal_8(enum ud_mnemonic_code mnemonic, enum ll_regs dst, unsigned int dstshift, uint32_t value)
 {
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP4), dst, LR_NONE, LR_NONE);
+
     if ((Tflags_to_write & ~(FL_ADJUST | FL_OVERFLOW)) || ((Tflags_to_write & FL_OVERFLOW) && (value == 1)))
     {
         SR_disassemble_change_flags(pOutput, Tflags_to_write, 0, 0);
