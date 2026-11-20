@@ -212,12 +212,16 @@ struct madr_result {
 static int SR_disassemble_fixup_operand(unsigned int Entry, const char *ostr, fixup_data *fixup, uint_fast32_t offset, int decoded_length)
 {
     char cAdr[32];
-    char *str1, *str2;
+    const char *str1, *str2;
     int num;
 
     if (fixup->type == FT_SELFREL)
     {
         sprintf(cAdr, "0x%x", (unsigned int)(fixup->sofs + section[Entry].start + 4));
+    }
+    else if (fixup->type == FT_SEGMENT)
+    {
+        sprintf(cAdr, "0x%x", 0);
     }
     else
     {
@@ -248,16 +252,9 @@ static int SR_disassemble_fixup_operand(unsigned int Entry, const char *ostr, fi
             {
                 memcpy(tmpbuf, &(section[Entry].adr[offset]), decoded_length + 4);
                 fixupofs = (uint32_t *) &(tmpbuf[fixup->sofs - offset]);
-                *fixupofs = ~(*fixupofs);
+                *fixupofs = (*fixupofs - fixup->tofs) + ~fixup->tofs;
                 tmpfixup = *fixup;
-                if (fixup->type == FT_SELFREL)
-                {
-                    tmpfixup.tofs = ~tmpfixup.tofs;
-                }
-                else
-                {
-                    tmpfixup.tofs = (int_fast32_t)(~(section[fixup->tsec].start + fixup->tofs) - section[fixup->tsec].start);
-                }
+                tmpfixup.tofs = ~tmpfixup.tofs;
 
                 ud_init(&tmpud_obj);
                 ud_set_mode(&tmpud_obj, 32);
@@ -1670,6 +1667,38 @@ static int SR_check_extended_value(unsigned int Entry, uint_fast32_t ofs, int si
 
 #include "SR_full_llasm_instr_helper.h"
 
+/* rcl by 1 of the W-bit value in tmp1 (zero-extended) through CF: the result is in tmp1 (the caller stores its low W bits).
+   Uses tmp1 (value), tmp2, tmp3; needs Tflags_to_write, pOutput, cOutput, cOutPart. */
+#define RCL1_ON_TMP1(W, MASK) \
+    OUTPUT_STRING("and tmp3, eflags, CF\n"); \
+    if (Tflags_to_write & (FL_CARRY | FL_OVERFLOW)) \
+    { \
+        SR_disassemble_change_flags(pOutput, Tflags_to_write & (FL_CARRY | FL_OVERFLOW), 0, 0); \
+    } \
+    if (Tflags_to_write & FL_CARRY) \
+    { \
+        OUTPUT_PARAMSTRING("lshr tmp2, tmp1, %d - CF_SHIFT\n", (W) - 1); \
+        OUTPUT_STRING("and tmp2, tmp2, CF\n"); \
+        OUTPUT_STRING("or eflags, eflags, tmp2\n"); \
+    } \
+    if (Tflags_to_write & FL_OVERFLOW) \
+    { \
+        OUTPUT_STRING("shl tmp2, tmp1, 1\n"); \
+        OUTPUT_STRING("xor tmp2, tmp2, tmp1\n"); \
+        OUTPUT_PARAMSTRING("and tmp2, tmp2, 0x%x\n", (unsigned int)(MASK)); \
+        if ((W) == 8) /* bit 7 is below OF (bit 11) */ \
+        { \
+            OUTPUT_STRING("shl tmp2, tmp2, OF_SHIFT - 7\n"); \
+        } \
+        else \
+        { \
+            OUTPUT_PARAMSTRING("lshr tmp2, tmp2, %d - OF_SHIFT\n", (W) - 1); \
+        } \
+        OUTPUT_STRING("or eflags, eflags, tmp2\n"); \
+    } \
+    OUTPUT_STRING("shl tmp1, tmp1, 1\n"); \
+    OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
+
 /* self_modifying_code (SR.cfg): the program writes bytes of this instruction.
  * A written displacement (disp32) stays a memory operand whose address adds
  * the value of the copy (smc_<address>[n]); a written immediate becomes a
@@ -1828,14 +1857,18 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         if (fixup1->sofs >= cur_ofs + decoded_length) fixup1 = NULL;
         else
         {
-            if (fixup1->sofs > cur_ofs + decoded_length - 4)
+            int fixuplen, fixuplen2;
+
+            fixuplen = (fixup1->type == FT_NORMAL || fixup1->type == FT_SELFREL || fixup1->type == FT_IMAGEBASE)?4:2;
+
+            if (fixup1->sofs > cur_ofs + decoded_length - fixuplen)
             {
                 fprintf(stderr, "Error: decoding fixup mismatch - %i - %i\n", Entry, (unsigned int)cur_ofs);
 
                 return 4;
             }
 
-            if (fixup1->sofs != cur_ofs + decoded_length - 4)
+            if (fixup1->sofs != cur_ofs + decoded_length - fixuplen)
             {
                 fixup2 = section_fixup_list_FindEntryHigher(Entry, fixup1->sofs);
 
@@ -1844,7 +1877,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     if (fixup2->sofs >= cur_ofs + decoded_length) fixup2 = NULL;
                     else
                     {
-                        if (fixup2->sofs > cur_ofs + decoded_length - 4)
+                        fixuplen2 = (fixup2->type == FT_NORMAL || fixup2->type == FT_SELFREL || fixup2->type == FT_IMAGEBASE)?4:2;
+
+                        if (fixup2->sofs > cur_ofs + decoded_length - fixuplen2)
                         {
                             fprintf(stderr, "Error: decoding fixup mismatch - %i - %i\n", Entry, (unsigned int)cur_ofs);
 
@@ -1913,6 +1948,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
 #define OUTPUT_PARAMSTRING(x, ...) sprintf(cOutPart, x, __VA_ARGS__); strcat(cOutput, cOutPart);
 #define OUTPUT_STRING(x) strcat(cOutput, x)
+// the ACTION_* macros: timer checks of the DOS runtime (macros.llinc: call SR_CheckTimer) at calls and jumps;
+// the Windows line has none (80.2.7: an option of SR.cfg)
+#define OUTPUT_ACTION(x) do { if (SR_PLATFORM_DOS) { OUTPUT_STRING(x); } } while (0)
 
     switch (ud_obj.mnemonic)
     {
@@ -1961,7 +1999,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             {
                 /* OS,SF,ZF,AF,PF,CF - modified */
 
-
                 if (ud_obj.operand[0].type == UD_OP_REG)
                 {
                     if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
@@ -1995,6 +2032,25 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         if (ud_obj.operand[1].type == UD_OP_REG)
                         {
                             SR_llasm_helper_adc_16(ud_obj.mnemonic, X86162LLREG(ud_obj.operand[0].base), X86162LLREG(ud_obj.operand[1].base), 0);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_MEM)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                            SR_llasm_helper_adc_16(ud_obj.mnemonic, X86162LLREG(ud_obj.operand[0].base), LR_TMP1, 0);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (fixup[1] == NULL)
+                            {
+                                int32_t value;
+
+                                value = (int32_t) (SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND) << 16);
+
+                                SR_llasm_helper_adc_16(ud_obj.mnemonic, X86162LLREG(ud_obj.operand[0].base), LR_NONE, value);
+                            }
                         }
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AL && ud_obj.operand[0].base <= UD_R_BL)
@@ -2075,105 +2131,105 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                     }
                 }
-                 else if (ud_obj.operand[0].type == UD_OP_MEM)
-                 {
-                     if (ud_obj.operand[0].size == 32)
-                     {
-                         if (ud_obj.operand[1].type == UD_OP_REG)
-                         {
-                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                else if (ud_obj.operand[0].type == UD_OP_MEM)
+                {
+                    if (ud_obj.operand[0].size == 32)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
 
-                             SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+                            SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
 
-                             SR_llasm_helper_adc_32(ud_obj.mnemonic, LR_TMP1, X86322LLREG(ud_obj.operand[1].base), 0);
+                            SR_llasm_helper_adc_32(ud_obj.mnemonic, LR_TMP1, X86322LLREG(ud_obj.operand[1].base), 0);
 
-                             SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
-                         }
-                         else if (ud_obj.operand[1].type == UD_OP_IMM)
-                         {
-                             if (fixup[1] == NULL)
-                             {
-                                 int32_t value;
+                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (fixup[1] == NULL)
+                            {
+                                int32_t value;
 
-                                 value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND);
+                                value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND);
 
-                                 SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
 
-                                 SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+                                SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
 
-                                 SR_llasm_helper_adc_32(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
+                                SR_llasm_helper_adc_32(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
 
-                                 SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
-                             }
-                         }
-                     }
-                     else if (ud_obj.operand[0].size == 16)
-                     {
-                         if (ud_obj.operand[1].type == UD_OP_REG)
-                         {
-                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                                SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                            }
+                        }
+                    }
+                    else if (ud_obj.operand[0].size == 16)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
 
-                             SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
 
-                             SR_llasm_helper_adc_16(ud_obj.mnemonic, LR_TMP1, X86162LLREG(ud_obj.operand[1].base), 0);
+                            SR_llasm_helper_adc_16(ud_obj.mnemonic, LR_TMP1, X86162LLREG(ud_obj.operand[1].base), 0);
 
-                             SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
-                         }
-                         else if (ud_obj.operand[1].type == UD_OP_IMM)
-                         {
-                             if (fixup[1] == NULL)
-                             {
-                                 int32_t value;
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (fixup[1] == NULL)
+                            {
+                                int32_t value;
 
-                                 value = ((int32_t) SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND)) << 16;
+                                value = ((int32_t) SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND)) << 16;
 
-                                 SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
 
-                                 SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+                                SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
 
-                                 SR_llasm_helper_adc_16(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
+                                SR_llasm_helper_adc_16(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
 
-                                 SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
-                             }
-                         }
-                     }
-                     else if (ud_obj.operand[0].size == 8)
-                     {
-                         if (ud_obj.operand[1].type == UD_OP_REG)
-                         {
-                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                                SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                            }
+                        }
+                    }
+                    else if (ud_obj.operand[0].size == 8)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
 
-                             SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+                            SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
 
-                             if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
-                             {
-                                 SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, X868L2LLREG(ud_obj.operand[1].base), 0);
-                             }
-                             else
-                             {
-                                 SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, X868H2LLREG(ud_obj.operand[1].base), 8);
-                             }
+                            if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
+                            {
+                                SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, X868L2LLREG(ud_obj.operand[1].base), 0);
+                            }
+                            else
+                            {
+                                SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, X868H2LLREG(ud_obj.operand[1].base), 8);
+                            }
 
-                             SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
-                         }
-                         else if (ud_obj.operand[1].type == UD_OP_IMM)
-                         {
-                             uint32_t value;
+                            SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            uint32_t value;
 
-                             value = SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) << 24;
+                            value = SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) << 24;
 
-                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
 
-                             SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+                            SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
 
-                             SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
+                            SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
 
-                             SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
-                         }
-                     }
-                 }
-             }
-             break;
+                            SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
+                        }
+                    }
+                }
+            }
+            break;
         case UD_Iadd:
         case UD_Isub:
             {
@@ -3070,7 +3126,27 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 /* no flags affected */
                 if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
                 {
-                    OUTPUT_PARAMSTRING("bswap %s, %s\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                    // the DOS line swaps the bytes by shifts, the Windows line by the llasm bswap (80.2.7: one of them)
+                    if (SR_PLATFORM_DOS)
+                    {
+                        OUTPUT_PARAMSTRING("and tmp1, %s, 0xff\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("and tmp2, %s, 0xff00\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("and tmp3, %s, 0xff0000\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("and %s, %s, 0xff000000\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+
+                        OUTPUT_STRING("shl tmp1, tmp1, 24\n");
+                        OUTPUT_STRING("shl tmp2, tmp2, 8\n");
+                        OUTPUT_STRING("lshr tmp3, tmp3, 8\n");
+                        OUTPUT_PARAMSTRING("lshr %s, %s, 24\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+
+                        OUTPUT_STRING("or tmp1, tmp1, tmp2\n");
+                        OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
+                        OUTPUT_PARAMSTRING("or %s, %s, tmp1\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                    }
+                    else
+                    {
+                        OUTPUT_PARAMSTRING("bswap %s, %s\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                    }
                 }
             }
             break;
@@ -3213,11 +3289,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                                 }
                                 OUTPUT_STRING("and tmp1, tmp1, CF\n");
                                 OUTPUT_STRING("or eflags, eflags, tmp1\n");
-
-                                if (value >= 8)
-                                {
-                                    OUTPUT_PARAMSTRING("sub tmpadr, tmpadr, %i\n", value >> 3);
-                                }
                             }
                         }
                     }
@@ -3712,7 +3783,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     if (altaction == NULL)
                     {
-                        //OUTPUT_STRING("ACTION_CALL\n");
+                        OUTPUT_ACTION("ACTION_CALL\n");
 
                         OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
 
@@ -3733,14 +3804,14 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             ud_obj.operand[0].index == UD_NONE
                            )
                         {
-                            //OUTPUT_STRING("ACTION_CALL\n");
+                            OUTPUT_ACTION("ACTION_CALL\n");
                             OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
                             OUTPUT_PARAMSTRING("tcall %s\n", extrn[0]->proc);
                         }
                     }
                     else
                     {
-                        //OUTPUT_STRING("ACTION_CALL\n");
+                        OUTPUT_ACTION("ACTION_CALL\n");
 
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
 
@@ -3769,7 +3840,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                          ud_obj.operand[0].type == UD_OP_REG &&
                          ud_obj.operand[0].size == 32)
                 {
-                    //OUTPUT_STRING("ACTION_CALL\n");
+                    OUTPUT_ACTION("ACTION_CALL\n");
 
                     OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
 
@@ -3806,7 +3877,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     if (altaction == NULL)
                     {
-                        //OUTPUT_STRING("ACTION_CALL\n");
+                        OUTPUT_ACTION("ACTION_CALL\n");
 
                         OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
 
@@ -4207,6 +4278,116 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             }
             break;
+        case UD_Icmpsw:
+            {
+                /* OS,SF,ZF,AF,PF,CF - modified */
+
+                if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
+                {
+                    OUTPUT_STRING("ifnz ecx\n");
+
+                    if (ud_obj.pfx_repne)
+                    {
+                        OUTPUT_STRING("REPNE_CMPSW\n");
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("REPE_CMPSW\n");
+                    }
+
+                    if (flags_to_write)
+                    {
+                        /* the last compared pair is in front of esi and edi */
+                        OUTPUT_STRING("and tmp3, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp3, tmp3, 2, -2\n");
+                        OUTPUT_STRING("sub tmp1, esi, tmp3\n");
+                        OUTPUT_STRING("sub tmp2, edi, tmp3\n");
+                        OUTPUT_STRING("load16z tmp1, tmp1, 1\n");
+                        OUTPUT_STRING("load16z tmp2, tmp2, 1\n");
+
+                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
+                    }
+
+                    OUTPUT_STRING("endif\n");
+                }
+                else
+                {
+                    if (flags_to_write)
+                    {
+                        OUTPUT_STRING("load16z tmp1, esi, 1\n");
+                        OUTPUT_STRING("load16z tmp2, edi, 1\n");
+                        OUTPUT_STRING("and tmp3, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp3, tmp3, 2, -2\n");
+                        OUTPUT_STRING("add esi, esi, tmp3\n");
+                        OUTPUT_STRING("add edi, edi, tmp3\n");
+
+                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("and tmp3, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp3, tmp3, 2, -2\n");
+                        OUTPUT_STRING("add esi, esi, tmp3\n");
+                        OUTPUT_STRING("add edi, edi, tmp3\n");
+                    }
+                }
+            }
+            break;
+        case UD_Icmpsd:
+            {
+                /* OS,SF,ZF,AF,PF,CF - modified */
+
+                if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
+                {
+                    OUTPUT_STRING("ifnz ecx\n");
+
+                    if (ud_obj.pfx_repne)
+                    {
+                        OUTPUT_STRING("REPNE_CMPSD\n");
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("REPE_CMPSD\n");
+                    }
+
+                    if (flags_to_write)
+                    {
+                        /* the last compared pair is in front of esi and edi */
+                        OUTPUT_STRING("and tmp3, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp3, tmp3, 4, -4\n");
+                        OUTPUT_STRING("sub tmp1, esi, tmp3\n");
+                        OUTPUT_STRING("sub tmp2, edi, tmp3\n");
+                        OUTPUT_STRING("load tmp1, tmp1, 1\n");
+                        OUTPUT_STRING("load tmp2, tmp2, 1\n");
+
+                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
+                    }
+
+                    OUTPUT_STRING("endif\n");
+                }
+                else
+                {
+                    if (flags_to_write)
+                    {
+                        OUTPUT_STRING("load tmp1, esi, 1\n");
+                        OUTPUT_STRING("load tmp2, edi, 1\n");
+                        OUTPUT_STRING("and tmp3, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp3, tmp3, 4, -4\n");
+                        OUTPUT_STRING("add esi, esi, tmp3\n");
+                        OUTPUT_STRING("add edi, edi, tmp3\n");
+
+                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("and tmp3, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp3, tmp3, 4, -4\n");
+                        OUTPUT_STRING("add esi, esi, tmp3\n");
+                        OUTPUT_STRING("add edi, edi, tmp3\n");
+                    }
+                }
+            }
+            break;
         case UD_Icwd:
             {
                 /* no flags affected */
@@ -4430,6 +4611,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_PARAMSTRING("ext16s tmp1, %s\n", X862LLSTR(ud_obj.operand[0].base));
                         OUTPUT_STRING("IDIV_32 tmp1\n");
                     }
+                    else if (ud_obj.operand[0].base >= UD_R_AL && ud_obj.operand[0].base <= UD_R_BL)
+                    {
+                        OUTPUT_PARAMSTRING("ext8s tmp1, %s\n", X862LLSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("IDIV_16 tmp1\n");
+                    }
+                    else if (ud_obj.operand[0].base >= UD_R_AH && ud_obj.operand[0].base <= UD_R_BH)
+                    {
+                        OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("ext8s tmp1, tmp1\n");
+                        OUTPUT_STRING("IDIV_16 tmp1\n");
+                    }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
                 {
@@ -4453,6 +4645,14 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP3, READ16TO32SIGN);
 
                         OUTPUT_STRING("IDIV_32 tmp3\n");
+                    }
+                    else if (ud_obj.operand[0].size == 8)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, SIGN_EXTEND, &memadr);
+
+                        SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP3, READ8TO32SIGN);
+
+                        OUTPUT_STRING("IDIV_16 tmp3\n");
                     }
                 }
             }
@@ -4830,20 +5030,31 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 OUTPUT_PARAMSTRING("INT %i\n", intno);
             }
             break;
+        case UD_Iiretd:
+            {
+                /* all flags modified */
+
+                // push dword [esp+8] / popfd / retn 8, as the other backends get it:
+                // POPFD is a call, so no temporary may be live across it
+                last_instruction = -1;
+
+                OUTPUT_STRING("add tmpadr, esp, 8\n");
+                OUTPUT_STRING("load tmp1, tmpadr, 4\n");
+                OUTPUT_STRING("PUSH tmp1\n");
+                OUTPUT_STRING("POPFD\n");
+                OUTPUT_STRING("POP tmp1\n");
+                OUTPUT_STRING("add esp, esp, 8\n");
+                OUTPUT_STRING("tcall tmp1\n");
+            }
+            break;
         case UD_Ija:
         case UD_Ijae:
         case UD_Ijb:
         case UD_Ijbe:
-        //case UD_Ijc:
         case UD_Ijg:
         case UD_Ijge:
         case UD_Ijl:
         case UD_Ijle:
-        //case UD_Ijnb:
-        //case UD_Ijnbe:
-        //case UD_Ijnc:
-        //case UD_Ijnl:
-        //case UD_Ijnle:
         case UD_Ijp:
         case UD_Ijnp:
         case UD_Ijns:
@@ -4883,17 +5094,13 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             break;
 
                         case UD_Ijb:
-                        //case UD_Ijc:
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijae:
-                        //case UD_Ijnb:
-                        //case UD_Ijnc:
                             opt_flags = FL_INST_B;
                             break;
 
                         case UD_Ija:
-                        //case UD_Ijnbe:
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijbe:
@@ -4904,12 +5111,10 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijge:
-                        //case UD_Ijnl:
                             opt_flags = FL_INST_L;
                             break;
 
                         case UD_Ijg:
-                        //case UD_Ijnle:
                             jumpifzero = 1;
                             // fallthrough
                         case UD_Ijle:
@@ -5129,11 +5334,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         if (backward)
                         {
-                            //OUTPUT_STRING("ACTION_OPTIMIZED_CONDITIONAL_JUMP_BACKWARD\n");
+                            OUTPUT_ACTION("ACTION_OPTIMIZED_CONDITIONAL_JUMP_BACKWARD\n");
                         }
                         else
                         {
-                            //OUTPUT_STRING("ACTION_OPTIMIZED_CONDITIONAL_JUMP_FORWARD\n");
+                            OUTPUT_ACTION("ACTION_OPTIMIZED_CONDITIONAL_JUMP_FORWARD\n");
                         }
 
                         if (jumpifzero)
@@ -5149,11 +5354,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (backward)
                         {
-                            //OUTPUT_STRING("ACTION_CONDITIONAL_JUMP_BACKWARD\n");
+                            OUTPUT_ACTION("ACTION_CONDITIONAL_JUMP_BACKWARD\n");
                         }
                         else
                         {
-                            //OUTPUT_STRING("ACTION_CONDITIONAL_JUMP_FORWARD\n");
+                            OUTPUT_ACTION("ACTION_CONDITIONAL_JUMP_FORWARD\n");
                         }
 
 
@@ -5172,29 +5377,24 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             OUTPUT_STRING("and tmp1, eflags, PF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijp)?0:1;
                         }
-                        else if ((ud_obj.mnemonic == UD_Ijb) || //(ud_obj.mnemonic == UD_Ijc) ||
-                                 (ud_obj.mnemonic == UD_Ijae) //|| (ud_obj.mnemonic == UD_Ijnb) || (ud_obj.mnemonic == UD_Ijnc)
-                                )
+                        else if ((ud_obj.mnemonic == UD_Ijb) || (ud_obj.mnemonic == UD_Ijae))
                         {
                             OUTPUT_STRING("and tmp1, eflags, CF\n");
-                            jumpifzero = ((ud_obj.mnemonic == UD_Ijb) //|| (ud_obj.mnemonic == UD_Ijc)
-                                         )?0:1;
+                            jumpifzero = (ud_obj.mnemonic == UD_Ijb)?0:1;
                         }
-                        else if ((ud_obj.mnemonic == UD_Ijbe) || (ud_obj.mnemonic == UD_Ija) //|| (ud_obj.mnemonic == UD_Ijnbe)
-                                )
+                        else if ((ud_obj.mnemonic == UD_Ijbe) || (ud_obj.mnemonic == UD_Ija))
                         {
                             OUTPUT_STRING("and tmp1, eflags, ZF | CF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijbe)?0:1;
                         }
-                        else if ((ud_obj.mnemonic == UD_Ijl) || (ud_obj.mnemonic == UD_Ijge) //|| (ud_obj.mnemonic == UD_Ijnl)
-                                 )
+                        else if ((ud_obj.mnemonic == UD_Ijl) || (ud_obj.mnemonic == UD_Ijge))
                         {
                             OUTPUT_STRING("lshr tmp1, eflags, OF_SHIFT - SF_SHIFT\n");
                             OUTPUT_STRING("xor tmp1, tmp1, eflags\n");
                             OUTPUT_STRING("and tmp1, tmp1, SF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijl)?0:1;
                         }
-                        else //if ((ud_obj.mnemonic == UD_Ijle) || (ud_obj.mnemonic == UD_Ijg) || (ud_obj.mnemonic == UD_Ijnle))
+                        else //if ((ud_obj.mnemonic == UD_Ijle) || (ud_obj.mnemonic == UD_Ijg))
                         {
                             OUTPUT_STRING("lshr tmp1, eflags, SF_SHIFT - ZF_SHIFT\n");
                             OUTPUT_STRING("lshr tmp2, eflags, OF_SHIFT - ZF_SHIFT\n");
@@ -5319,16 +5519,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (backward)
                         {
-                            //OUTPUT_STRING("ACTION_UNCONDITIONAL_SHORT_JUMP_BACKWARD\n");
+                            OUTPUT_ACTION("ACTION_UNCONDITIONAL_SHORT_JUMP_BACKWARD\n");
                         }
                         else
                         {
-                            //OUTPUT_STRING("ACTION_UNCONDITIONAL_SHORT_JUMP_FORWARD\n");
+                            OUTPUT_ACTION("ACTION_UNCONDITIONAL_SHORT_JUMP_FORWARD\n");
                         }
                     }
                     else
                     {
-                        //OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                        OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
                     }
 
                     OUTPUT_PARAMSTRING("tcall %s\n", cAddress);
@@ -5342,13 +5542,13 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             ud_obj.operand[0].index == UD_NONE
                            )
                         {
-                            //OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                            OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
                             OUTPUT_PARAMSTRING("tcall %s\n", extrn[0]->proc);
                         }
                     }
                     else
                     {
-                        //OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                        OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
 
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
 
@@ -5369,7 +5569,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                          ud_obj.operand[0].type == UD_OP_REG &&
                          ud_obj.operand[0].size == 32)
                 {
-                    //OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                    OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
 
                     if (SR_is_guest_address_jump((uint32_t) ud_obj.insn_offset))
                     {
@@ -5397,6 +5597,18 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
                 {
                     SR_disassemble_get_memory_address(cOutput, X862LLREG(ud_obj.operand[0].base), &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_REG, &memadr);
+
+                    if (int_stub_found && fixup[1] != NULL && extrn[1] == NULL &&
+                        fixup[1]->tsec == int_stub_section && fixup[1]->tofs >= 0 && (uint_fast32_t)fixup[1]->tofs == int_stub_offset)
+                    {
+                        /* the address of stub N of the table `int N / ret` (int_stub_table
+                         * of SR.cfg), which the program enters by a jump or a return:
+                         * sr_int_stub does the stub (SR_output.c), with the stub's
+                         * address in sr_int_stub_address */
+                        OUTPUT_PARAMSTRING("store %s, sr_int_stub_address, 4\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("mov %s, sr_int_stub\n", X86REGSTR(ud_obj.operand[0].base));
+                        int_stub_used = 1;
+                    }
                 }
             }
             break;
@@ -5464,10 +5676,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             break;
         case UD_Iloop:
         case UD_Iloope:
-        //case UD_Iloopn:
         case UD_Iloopne:
-        //case UD_Iloopnz:
-        //case UD_Iloopz:
             {
                 /* no flags affected */
 
@@ -5501,24 +5710,22 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (backward)
                 {
-                    //OUTPUT_STRING("ACTION_LOOP_BACKWARD\n");
+                    OUTPUT_ACTION("ACTION_LOOP_BACKWARD\n");
                 }
                 else
                 {
-                    //OUTPUT_STRING("ACTION_LOOP_FORWARD\n");
+                    OUTPUT_ACTION("ACTION_LOOP_FORWARD\n");
                 }
 
                 OUTPUT_STRING("sub ecx, ecx, 1\n");
 
-                if ((ud_obj.mnemonic == UD_Iloope) //|| (ud_obj.mnemonic == UD_Iloopz)
-                   )
+                if (ud_obj.mnemonic == UD_Iloope)
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
                     OUTPUT_STRING("cmovz tmp1, tmp1, 0, ecx\n");
                     OUTPUT_PARAMSTRING("ctcallnz tmp1, %s\n", cAddress);
                 }
-                else if ((ud_obj.mnemonic == UD_Iloopne) //|| (ud_obj.mnemonic == UD_Iloopnz) || (ud_obj.mnemonic == UD_Iloopn)
-                        )
+                else if (ud_obj.mnemonic == UD_Iloopne)
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
                     OUTPUT_STRING("cmovz tmp1, tmp1, ecx, 0\n");
@@ -5619,7 +5826,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[1].size == 32 &&
                         fixup[1] == NULL &&
                         (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI) &&
-                        ud_obj.pfx_seg == UD_R_FS
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov reg, fs:[const]
@@ -5634,7 +5841,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[1].lval.udword == 0 &&
                         fixup[1] == NULL &&
                         (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI) &&
-                        ud_obj.pfx_seg == UD_R_FS
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov reg, fs:[reg]
@@ -5835,7 +6042,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         fixup[1] == NULL &&
                         ud_obj.operand[1].type == UD_OP_REG &&
                         ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
-                        ud_obj.pfx_seg == UD_R_FS
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov fs:[const], reg
@@ -5850,7 +6057,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         fixup[1] == NULL &&
                         ud_obj.operand[1].type == UD_OP_REG &&
                         ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
-                        ud_obj.pfx_seg == UD_R_FS
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // mov fs:[reg], reg
@@ -5865,7 +6072,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             {
                                 SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                                SR_disassemble_write_mem_word(cOutput, &memadr, LR_ZERO);
+                                /* a segment register is stored to memory as a
+                                 * word, whatever the operand size is */
+                                SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_ZERO);
                             }
                             else if (ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI)
                             {
@@ -6406,7 +6615,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AH && ud_obj.operand[0].base <= UD_R_BH)
                     {
-                        OUTPUT_PARAMSTRING("xor %s, %s, 0xff00\n", LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)), LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)));
+                        // the DOS line through tmp1, the Windows line by one xor (80.2.7: one of them)
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
+                            OUTPUT_STRING("xor tmp1, tmp1, 0xff\n");
+                            OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                        }
+                        else
+                        {
+                            OUTPUT_PARAMSTRING("xor %s, %s, 0xff00\n", LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)), LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)));
+                        }
                     }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
@@ -6457,10 +6676,56 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
+        case UD_Ioutsb:
+        case UD_Ioutsw:
+        case UD_Ioutsd:
+            {
+                /* no flags affected */
+                char *instr;
+
+                if (ud_obj.mnemonic == UD_Ioutsb) instr = "OUTSB";
+                else if (ud_obj.mnemonic == UD_Ioutsw) instr = "OUTSW";
+                else /*if (ud_obj.mnemonic == UD_Ioutsd)*/ instr = "OUTSD";
+
+                if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
+                {
+                    OUTPUT_PARAMSTRING("REP_%s\n", instr);
+                }
+                else
+                {
+                    OUTPUT_PARAMSTRING("%s\n", instr);
+                }
+            }
+            break;
         case UD_Ipop:
             {
                 /* no flags affected */
-                if (fixup[0] == NULL &&
+                if (exact_push16 && ud_obj.opr_mode == 16)
+                {
+                    /* exact_push16 (SR.cfg): two bytes off the stack */
+                    if (ud_obj.operand[0].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
+                    }
+
+                    OUTPUT_STRING("load16z tmp1, esp, 2\n");
+                    OUTPUT_STRING("add esp, esp, 2\n");
+
+                    if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base == UD_R_SP)
+                    {
+                        OUTPUT_STRING("ins16 esp, esp, tmp1\n");
+                    }
+                    else if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
+                    {
+                        OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                    }
+                    else if (ud_obj.operand[0].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                    }
+                    /* a segment register: nothing to load in the flat model */
+                }
+                else if (fixup[0] == NULL &&
                     ud_obj.operand[0].type == UD_OP_REG)
                 {
                     if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
@@ -6481,9 +6746,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
                     {
-                        // pop r16: the stack pointer changes by 2
-                        OUTPUT_STRING("load16z tmp1, esp, 1\n");
-                        OUTPUT_STRING("add esp, esp, 2\n");
+                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_STRING("POP tmp1\n");
+                        }
+                        else
+                        {
+                            // pop r16: the stack pointer changes by 2
+                            OUTPUT_STRING("load16z tmp1, esp, 1\n");
+                            OUTPUT_STRING("add esp, esp, 2\n");
+                        }
                         OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                     }
                 }
@@ -6493,7 +6766,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[0].index == UD_NONE &&
                         ud_obj.operand[0].size == 32 &&
                         fixup[0] == NULL &&
-                        ud_obj.pfx_seg == UD_R_FS
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // pop dword fs:[const]
@@ -6513,8 +6786,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                        OUTPUT_STRING("load16z tmp1, esp, 1\n");
-                        OUTPUT_STRING("add esp, esp, 2\n");
+                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_STRING("POP tmp1\n");
+                        }
+                        else
+                        {
+                            OUTPUT_STRING("load16z tmp1, esp, 1\n");
+                            OUTPUT_STRING("add esp, esp, 2\n");
+                        }
 
                         SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
                     }
@@ -6539,7 +6820,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             {
                 /* all flags modified (low 16 bits) */
 
-                OUTPUT_STRING("POPFW\n");
+                // the DOS line pops 4 bytes, as its pushfw pushes them (and push/pop of a 16-bit register), 2 with exact_push16
+                OUTPUT_STRING((SR_PLATFORM_DOS && !exact_push16)?"POPFD\n":"POPFW\n");
             }
             break;
         case UD_Ipopfd:
@@ -6552,7 +6834,42 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ipush:
             {
                 /* no flags affected */
-                if (fixup[0] == NULL &&
+                if (exact_push16 && ud_obj.opr_mode == 16)
+                {
+                    /* exact_push16 (SR.cfg): two bytes onto the stack */
+                    if (ud_obj.operand[0].type == UD_OP_REG)
+                    {
+                        if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
+                        {
+                            OUTPUT_PARAMSTRING("mov tmp1, %s\n", X862LLSTR(ud_obj.operand[0].base));
+                        }
+                        else
+                        {
+                            /* a segment register: 0 in the flat model */
+                            OUTPUT_STRING("mov tmp1, 0\n");
+                        }
+                    }
+                    else if (ud_obj.operand[0].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+
+                        SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+                    }
+                    else if (fixup[0] == NULL && ud_obj.operand[0].type == UD_OP_IMM)
+                    {
+                        OUTPUT_PARAMSTRING("mov tmp1, 0x%x\n", (unsigned int)(SR_disassemble_get_value(&(ud_obj.operand[0]), SIGN_EXTEND) & 0xffff));
+                    }
+                    else
+                    {
+                        SR_get_fixup_label(cAddress, fixup[0], extrn[0]);
+
+                        OUTPUT_PARAMSTRING("mov tmp1, %s\n", cAddress);
+                    }
+
+                    OUTPUT_STRING("sub esp, esp, 2\n");
+                    OUTPUT_STRING("store16 tmp1, esp, 2\n");
+                }
+                else if (fixup[0] == NULL &&
                     ud_obj.operand[0].type == UD_OP_REG)
                 {
                     if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
@@ -6580,9 +6897,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else
                         {
-                            // push r16: the stack pointer changes by 2
-                            OUTPUT_STRING("sub esp, esp, 2\n");
-                            OUTPUT_PARAMSTRING("store16 %s, esp, 1\n", X862LLSTR(ud_obj.operand[0].base));
+                            // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                            if (SR_PLATFORM_DOS)
+                            {
+                                OUTPUT_PARAMSTRING("PUSH %s\n", X862LLSTR(ud_obj.operand[0].base));
+                            }
+                            else
+                            {
+                                // push r16: the stack pointer changes by 2
+                                OUTPUT_STRING("sub esp, esp, 2\n");
+                                OUTPUT_PARAMSTRING("store16 %s, esp, 1\n", X862LLSTR(ud_obj.operand[0].base));
+                            }
                         }
                     }
                 }
@@ -6592,7 +6917,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_obj.operand[0].index == UD_NONE &&
                         ud_obj.operand[0].size == 32 &&
                         fixup[0] == NULL &&
-                        ud_obj.pfx_seg == UD_R_FS
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
                        )
                     {
                         // push dword fs:[const]
@@ -6614,8 +6939,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
 
-                        OUTPUT_STRING("sub esp, esp, 2\n");
-                        OUTPUT_STRING("store16 tmp1, esp, 1\n");
+                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_STRING("PUSH tmp1\n");
+                        }
+                        else
+                        {
+                            OUTPUT_STRING("sub esp, esp, 2\n");
+                            OUTPUT_STRING("store16 tmp1, esp, 1\n");
+                        }
                     }
                 }
                 else if (fixup[0] == NULL &&
@@ -6625,7 +6958,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[0]), SIGN_EXTEND);
 
-                    if (ud_obj.opr_mode == 16)
+                    if (!SR_PLATFORM_DOS && ud_obj.opr_mode == 16)
                     {
                         // push imm16: the stack pointer changes by 2
                         OUTPUT_STRING("sub esp, esp, 2\n");
@@ -6667,7 +7000,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ipushfw:
             {
                 /* no flags affected */
-                OUTPUT_STRING("PUSHFW\n");
+                // the DOS line pushes 4 bytes (as push of a 16-bit register), 2 with exact_push16
+                OUTPUT_STRING((SR_PLATFORM_DOS && !exact_push16)?"PUSHFD\n":"PUSHFW\n");
             }
             break;
         case UD_Ircl:
@@ -6800,6 +7134,46 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             }
 
                         }
+                    }
+                    else if (ud_obj.operand[0].base >= UD_R_AL && ud_obj.operand[0].base <= UD_R_BL &&
+                             (ud_obj.operand[1].type == UD_OP_CONST || (ud_obj.operand[1].type == UD_OP_IMM && ((SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % 9) == 1)))
+                    {
+                        OUTPUT_PARAMSTRING("and tmp1, %s, 0xff\n", X862LLSTR(ud_obj.operand[0].base));
+                        RCL1_ON_TMP1(8, 0x80)
+                        OUTPUT_PARAMSTRING("ins8ll %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                    }
+                    else if (ud_obj.operand[0].base >= UD_R_AH && ud_obj.operand[0].base <= UD_R_BH &&
+                             (ud_obj.operand[1].type == UD_OP_CONST || (ud_obj.operand[1].type == UD_OP_IMM && ((SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % 9) == 1)))
+                    {
+                        OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("and tmp1, tmp1, 0xff\n");
+                        RCL1_ON_TMP1(8, 0x80)
+                        OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                    }
+                }
+                // rcl m,1: the DOS line computes OF with RCL1_ON_TMP1 (also for m8), the Windows line
+                // from the two top bits of the operand
+                else if (ud_obj.operand[0].type == UD_OP_MEM && SR_PLATFORM_DOS &&
+                         (ud_obj.operand[1].type == UD_OP_CONST || (ud_obj.operand[1].type == UD_OP_IMM && SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) == 1)))
+                {
+                    SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                    if (ud_obj.operand[0].size == 32)
+                    {
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+                        RCL1_ON_TMP1(32, 0x80000000u)
+                        SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                    }
+                    else if (ud_obj.operand[0].size == 16)
+                    {
+                        SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+                        RCL1_ON_TMP1(16, 0x8000)
+                        SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                    }
+                    else if (ud_obj.operand[0].size == 8)
+                    {
+                        SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+                        RCL1_ON_TMP1(8, 0x80)
+                        SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
                     }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM && (ud_obj.operand[0].size == 32 || ud_obj.operand[0].size == 16))
@@ -7495,9 +7869,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             }
             break;
-        //case UD_Isal:
-        case UD_Isar:
         case UD_Ishl:
+        case UD_Isar:
         case UD_Ishr:
             {
                 /* SF,ZF,PF,CF - modified, AF - undefined, OF - modified for 1-bit shifts, else undefined */
@@ -7926,17 +8299,102 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             }
             break;
+        case UD_Iscasd:
+            {
+                /* OS,SF,ZF,AF,PF,CF - modified */
+
+                if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
+                {
+                    OUTPUT_STRING("ifnz ecx\n");
+
+                    if (ud_obj.pfx_repne)
+                    {
+                        OUTPUT_STRING("REPNE_SCASD\n");
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("REPE_SCASD\n");
+                    }
+
+                    if (flags_to_write)
+                    {
+                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP1, LR_EAX, LR_TMP0, 0);
+                    }
+
+                    OUTPUT_STRING("endif\n");
+                }
+                else
+                {
+                    if (flags_to_write)
+                    {
+                        OUTPUT_STRING("load tmp1, edi, 1\n");
+                        OUTPUT_STRING("and tmp2, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp2, tmp2, 4, -4\n");
+                        OUTPUT_STRING("add edi, edi, tmp2\n");
+
+                        SR_llasm_helper_add_32(UD_Icmp, LR_TMP2, LR_EAX, LR_TMP1, 0);
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("and tmp2, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp2, tmp2, 4, -4\n");
+                        OUTPUT_STRING("add edi, edi, tmp2\n");
+                    }
+                }
+            }
+            break;
+        case UD_Iscasw:
+            {
+                /* OS,SF,ZF,AF,PF,CF - modified */
+
+                if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
+                {
+                    OUTPUT_STRING("ifnz ecx\n");
+
+                    if (ud_obj.pfx_repne)
+                    {
+                        OUTPUT_STRING("REPNE_SCASW\n");
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("REPE_SCASW\n");
+                    }
+
+                    if (flags_to_write)
+                    {
+                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP1, LR_EAX, LR_TMP0, 0);
+                    }
+
+                    OUTPUT_STRING("endif\n");
+                }
+                else
+                {
+                    if (flags_to_write)
+                    {
+                        OUTPUT_STRING("load16z tmp1, edi, 1\n");
+                        OUTPUT_STRING("and tmp2, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp2, tmp2, 2, -2\n");
+                        OUTPUT_STRING("add edi, edi, tmp2\n");
+
+                        SR_llasm_helper_add_16(UD_Icmp, LR_TMP2, LR_EAX, LR_TMP1, 0);
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("and tmp2, eflags, DF\n");
+                        OUTPUT_STRING("cmovz tmp2, tmp2, 2, -2\n");
+                        OUTPUT_STRING("add edi, edi, tmp2\n");
+                    }
+                }
+            }
+            break;
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
-        //case UD_Isetnb:
-        //case UD_Isetnbe:
+        case UD_Isetae:
         case UD_Isetg:
         case UD_Isetge:
         case UD_Isetl:
         case UD_Isetle:
-        //case UD_Isetnl:
-        //case UD_Isetnle:
         case UD_Isetns:
         case UD_Isetnz:
         case UD_Isets:
@@ -7956,14 +8414,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     OUTPUT_STRING("and tmp1, eflags, SF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isets)?0:1;
                 }
-                else if ((ud_obj.mnemonic == UD_Isetb) //|| (ud_obj.mnemonic == UD_Isetnb)
-                        )
+                else if ((ud_obj.mnemonic == UD_Isetb) || (ud_obj.mnemonic == UD_Isetae))
                 {
                     OUTPUT_STRING("and tmp1, eflags, CF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetb)?0:1;
                 }
-                else if ((ud_obj.mnemonic == UD_Isetbe) || (ud_obj.mnemonic == UD_Iseta) //|| (ud_obj.mnemonic == UD_Isetnbe)
-                        )
+                else if ((ud_obj.mnemonic == UD_Isetbe) || (ud_obj.mnemonic == UD_Iseta))
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF | CF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetbe)?0:1;
@@ -7975,7 +8431,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     OUTPUT_STRING("and tmp1, tmp1, SF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetl)?0:1;
                 }
-                else //if ((ud_obj.mnemonic == UD_Isetle) || (ud_obj.mnemonic == UD_Isetg) || (ud_obj.mnemonic == UD_Isetnle))
+                else //if ((ud_obj.mnemonic == UD_Isetle) || (ud_obj.mnemonic == UD_Isetg))
                 {
                     OUTPUT_STRING("lshr tmp1, eflags, SF_SHIFT - ZF_SHIFT\n");
                     OUTPUT_STRING("lshr tmp2, eflags, OF_SHIFT - ZF_SHIFT\n");
@@ -8101,6 +8557,44 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                                 OUTPUT_PARAMSTRING("or %s, tmp1, tmp2\n", X86REGSTR(ud_obj.operand[0].base));
                             }
+                        }
+                    }
+                    else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI &&
+                             ud_obj.operand[1].type == UD_OP_REG &&
+                             ud_obj.operand[2].type == UD_OP_IMM)
+                    {
+                        uint32_t value;
+
+                        value = SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0x1f;
+
+                        if (flags_to_write)
+                        {
+                            fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                        }
+
+                        if (value == 0 || value > 16)
+                        {
+                            // no change (a count above the operand size is undefined)
+                            flags_write = 0;
+                        }
+                        else
+                        {
+                            OUTPUT_PARAMSTRING("and tmp1, %s, 0xffff\n", X862LLSTR(ud_obj.operand[0].base));
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0xffff\n", X862LLSTR(ud_obj.operand[1].base));
+
+                            if (ud_obj.mnemonic == UD_Ishld)
+                            {
+                                OUTPUT_PARAMSTRING("shl tmp1, tmp1, %i\n", value);
+                                OUTPUT_PARAMSTRING("lshr tmp2, tmp2, %i\n", 16 - value);
+                            }
+                            else
+                            {
+                                OUTPUT_PARAMSTRING("lshr tmp1, tmp1, %i\n", value);
+                                OUTPUT_PARAMSTRING("shl tmp2, tmp2, %i\n", 16 - value);
+                            }
+
+                            OUTPUT_STRING("or tmp1, tmp1, tmp2\n");
+                            OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                         }
                     }
                 }
@@ -9422,5 +9916,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
 #undef OUTPUT_PARAMSTRING
 #undef OUTPUT_STRING
+#undef OUTPUT_ACTION
 }
 

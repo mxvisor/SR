@@ -359,7 +359,13 @@ static void SR_get_fixup_label(char *cResult, const fixup_data *fixup, const ext
     // print label to string
     SR_get_label(cLabel, section[sec].start + ofs);
 
-    if ((sec == fixup->tsec) && (ofs == fixup->tofs))
+    if (fixup->type == FT_NORMAL && section[fixup->tsec].type == ST_CODE &&
+        SR_is_guest_address_base((uint32_t)(section[fixup->tsec].start + fixup->tofs)))
+    {
+        // a number of the original program, not a code pointer
+        sprintf(cResult, "0x%x", (unsigned int)(section[fixup->tsec].start + fixup->tofs));
+    }
+    else if ((sec == fixup->tsec) && (ofs == fixup->tofs))
     {
         strcpy(cResult, cLabel);
     }
@@ -1853,7 +1859,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         {
             int fixuplen, fixuplen2;
 
-            fixuplen = (fixup1->type == FT_NORMAL || fixup1->type == FT_SELFREL)?4:2;
+            fixuplen = (fixup1->type == FT_NORMAL || fixup1->type == FT_SELFREL || fixup1->type == FT_IMAGEBASE)?4:2;
 
             if (fixup1->sofs > cur_ofs + decoded_length - fixuplen)
             {
@@ -1871,7 +1877,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     if (fixup2->sofs >= cur_ofs + decoded_length) fixup2 = NULL;
                     else
                     {
-                        fixuplen2 = (fixup2->type == FT_NORMAL || fixup2->type == FT_SELFREL)?4:2;
+                        fixuplen2 = (fixup2->type == FT_NORMAL || fixup2->type == FT_SELFREL || fixup2->type == FT_IMAGEBASE)?4:2;
 
                         if (fixup2->sofs > cur_ofs + decoded_length - fixuplen2)
                         {
@@ -1942,6 +1948,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
 #define OUTPUT_PARAMSTRING(x, ...) sprintf(cOutPart, x, __VA_ARGS__); strcat(cOutput, cOutPart);
 #define OUTPUT_STRING(x) strcat(cOutput, x)
+// the ACTION_* macros: timer checks of the DOS runtime (macros.llinc: call SR_CheckTimer) at calls and jumps;
+// the Windows line has none (80.2.7: an option of SR.cfg)
+#define OUTPUT_ACTION(x) do { if (SR_PLATFORM_DOS) { OUTPUT_STRING(x); } } while (0)
 
     switch (ud_obj.mnemonic)
     {
@@ -2184,6 +2193,40 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             }
                         }
                     }
+                    else if (ud_obj.operand[0].size == 8)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+
+                            if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
+                            {
+                                SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, X868L2LLREG(ud_obj.operand[1].base), 0);
+                            }
+                            else
+                            {
+                                SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, X868H2LLREG(ud_obj.operand[1].base), 8);
+                            }
+
+                            SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            uint32_t value;
+
+                            value = SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) << 24;
+
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+
+                            SR_llasm_helper_adc_8l(ud_obj.mnemonic, LR_TMP1, LR_NONE, value);
+
+                            SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
+                        }
+                    }
                 }
             }
             break;
@@ -2222,6 +2265,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                                 value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND);
 
+                                if (ud_obj.mnemonic == UD_Iadd && SR_is_guest_address_jump((uint32_t) ud_obj.insn_offset))
+                                {
+                                    // the register holds the code pointer of a procedure, the program adds
+                                    // an offset in the procedure: the code at that address of the original
+                                    // program (a "target" of guest_address_jumps.sci)
+                                    OUTPUT_PARAMSTRING("mov tmp1, %d\n", value);
+                                    OUTPUT_PARAMSTRING("call x86_guest_code_add %s, tmp1\n", X86REGSTR(ud_obj.operand[0].base));
+                                    OUTPUT_PARAMSTRING("mov %s, tmp0\n", X86REGSTR(ud_obj.operand[0].base));
+                                }
+                                else
                                 if (SR_llasm_helper_add_32(ud_obj.mnemonic, X86322LLREG(ud_obj.operand[0].base), X86322LLREG(ud_obj.operand[0].base), LR_NONE, value))
                                 {
                                     flags_write = flags_to_write;
@@ -2744,22 +2797,29 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ibswap:
             {
                 /* no flags affected */
-
-                if (ud_obj.operand[0].type == UD_OP_REG)
+                if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
                 {
-                    OUTPUT_PARAMSTRING("and tmp1, %s, 0xff\n", X86REGSTR(ud_obj.operand[0].base));
-                    OUTPUT_PARAMSTRING("and tmp2, %s, 0xff00\n", X86REGSTR(ud_obj.operand[0].base));
-                    OUTPUT_PARAMSTRING("and tmp3, %s, 0xff0000\n", X86REGSTR(ud_obj.operand[0].base));
-                    OUTPUT_PARAMSTRING("and %s, %s, 0xff000000\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                    // the DOS line swaps the bytes by shifts, the Windows line by the llasm bswap (80.2.7: one of them)
+                    if (SR_PLATFORM_DOS)
+                    {
+                        OUTPUT_PARAMSTRING("and tmp1, %s, 0xff\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("and tmp2, %s, 0xff00\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("and tmp3, %s, 0xff0000\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_PARAMSTRING("and %s, %s, 0xff000000\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
 
-                    OUTPUT_STRING("shl tmp1, tmp1, 24\n");
-                    OUTPUT_STRING("shl tmp2, tmp2, 8\n");
-                    OUTPUT_STRING("lshr tmp3, tmp3, 8\n");
-                    OUTPUT_PARAMSTRING("lshr %s, %s, 24\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("shl tmp1, tmp1, 24\n");
+                        OUTPUT_STRING("shl tmp2, tmp2, 8\n");
+                        OUTPUT_STRING("lshr tmp3, tmp3, 8\n");
+                        OUTPUT_PARAMSTRING("lshr %s, %s, 24\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
 
-                    OUTPUT_STRING("or tmp1, tmp1, tmp2\n");
-                    OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
-                    OUTPUT_PARAMSTRING("or %s, %s, tmp1\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("or tmp1, tmp1, tmp2\n");
+                        OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
+                        OUTPUT_PARAMSTRING("or %s, %s, tmp1\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                    }
+                    else
+                    {
+                        OUTPUT_PARAMSTRING("bswap %s, %s\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                    }
                 }
             }
             break;
@@ -2809,33 +2869,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].type == UD_OP_MEM)
                     {
-                        if (ud_obj.operand[0].size == 32 || (ud_obj.operand[0].size == 16 && ud_obj.operand[1].type == UD_OP_IMM))
+                        if (ud_obj.operand[0].size == 32)
                         {
-                            if (ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[0].size == 32)
-                            {
-                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
-                                memadr.align = 1;
-
-                                OUTPUT_PARAMSTRING("ashr tmp1, %s, 3\n", X862LLSTR(ud_obj.operand[1].base));
-                                OUTPUT_STRING("add tmpadr, tmpadr, tmp1\n");
-
-                                SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
-
-                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
-
-                                OUTPUT_PARAMSTRING("and tmp2, %s, 7\n", X862LLSTR(ud_obj.operand[1].base));
-                                OUTPUT_STRING("lshr tmp1, tmp1, tmp2\n");
-                                OUTPUT_STRING("and tmp1, tmp1, CF\n");
-                                OUTPUT_STRING("or eflags, eflags, tmp1\n");
-                            }
-                            else if (ud_obj.operand[1].type == UD_OP_IMM)
+                            if (ud_obj.operand[1].type == UD_OP_IMM)
                             {
                                 uint32_t value;
 
                                 SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
                                 memadr.align = 1;
 
-                                value = ud_obj.operand[1].lval.ubyte & ((ud_obj.operand[0].size == 32) ? 0x1f : 0x0f);
+                                value = ud_obj.operand[1].lval.ubyte & 0x1f;
 
                                 if (value >= 8)
                                 {
@@ -2852,6 +2895,23 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                                 {
                                     OUTPUT_PARAMSTRING("lshr tmp1, tmp1, %i\n", value);
                                 }
+                                OUTPUT_STRING("and tmp1, tmp1, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp1\n");
+                            }
+                            else if (ud_obj.operand[1].type == UD_OP_REG)
+                            {
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                                OUTPUT_PARAMSTRING("and tmp2, %s, 0x1f\n", X86REGSTR(ud_obj.operand[1].base));
+                                OUTPUT_PARAMSTRING("ashr tmp3, %s, 5\n", X86REGSTR(ud_obj.operand[1].base));
+                                OUTPUT_STRING("shl tmp3, tmp3, 2\n");
+                                OUTPUT_STRING("add tmpadr, tmpadr, tmp3\n");
+
+                                SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_STRING("lshr tmp1, tmp1, tmp2\n");
                                 OUTPUT_STRING("and tmp1, tmp1, CF\n");
                                 OUTPUT_STRING("or eflags, eflags, tmp1\n");
                             }
@@ -2876,6 +2936,33 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                                 OUTPUT_STRING("and tmp1, tmp1, CF\n");
                                 OUTPUT_STRING("or eflags, eflags, tmp1\n");
                             }
+                            else if (ud_obj.operand[1].type == UD_OP_IMM)
+                            {
+                                uint32_t value;
+
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+                                memadr.align = 1;
+
+                                value = ud_obj.operand[1].lval.ubyte & 0x0f;
+
+                                if (value >= 8)
+                                {
+                                    OUTPUT_PARAMSTRING("add tmpadr, tmpadr, %i\n", value >> 3);
+
+                                    value &= 7;
+                                }
+
+                                SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                if (value != 0)
+                                {
+                                    OUTPUT_PARAMSTRING("lshr tmp1, tmp1, %i\n", value);
+                                }
+                                OUTPUT_STRING("and tmp1, tmp1, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp1\n");
+                            }
                         }
                     }
                 }
@@ -2884,6 +2971,451 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     OUTPUT_STRING("NOP\n");
                 }
 
+            }
+            break;
+        case UD_Ibtr:
+        case UD_Ibtc:
+            {
+                /* ZF,OF,AF,SF,PF undefined, CF - modified */
+
+                if (ud_obj.operand[0].type == UD_OP_REG)
+                {
+                    if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                if (ud_obj.operand[1].lval.ubyte & 0x1f)
+                                {
+                                    OUTPUT_PARAMSTRING("lshr tmp1, %s, %i\n", X86REGSTR(ud_obj.operand[0].base), ud_obj.operand[1].lval.ubyte & 0x1f);
+                                    OUTPUT_STRING("and tmp1, tmp1, CF\n");
+                                }
+                                else
+                                {
+                                    OUTPUT_PARAMSTRING("and tmp1, %s, CF\n", X86REGSTR(ud_obj.operand[0].base));
+                                }
+                                OUTPUT_STRING("or eflags, eflags, tmp1\n");
+                            }
+
+                            if (ud_obj.mnemonic == UD_Ibtc)
+                            {
+                                OUTPUT_PARAMSTRING("xor %s, %s, (1 << %i)\n",
+                                    X86REGSTR(ud_obj.operand[0].base),
+                                    X86REGSTR(ud_obj.operand[0].base),
+                                    ud_obj.operand[1].lval.ubyte & 0x1f);
+                            }
+                            else
+                            {
+                                OUTPUT_PARAMSTRING("mov tmp1, (1 << %i)\n", ud_obj.operand[1].lval.ubyte & 0x1f);
+                                OUTPUT_STRING("not tmp1\n");
+                                OUTPUT_PARAMSTRING("and %s, %s, tmp1\n",
+                                    X86REGSTR(ud_obj.operand[0].base),
+                                    X86REGSTR(ud_obj.operand[0].base));
+                            }
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x1f\n", X86REGSTR(ud_obj.operand[1].base));
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_PARAMSTRING("lshr tmp4, %s, tmp2\n", X86REGSTR(ud_obj.operand[0].base));
+                                OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("mov tmp4, 0x1\n");
+                            OUTPUT_STRING("shl tmp4, tmp4, tmp2\n");
+                            if (ud_obj.mnemonic == UD_Ibtc)
+                            {
+                                OUTPUT_PARAMSTRING("xor %s, %s, tmp4\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                            }
+                            else
+                            {
+                                OUTPUT_STRING("not tmp4\n");
+                                OUTPUT_PARAMSTRING("and %s, %s, tmp4\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
+                            }
+                        }
+                    }
+                    else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                if (ud_obj.operand[1].lval.ubyte & 0x0f)
+                                {
+                                    OUTPUT_PARAMSTRING("lshr tmp1, %s, %i\n", X862LLSTR(ud_obj.operand[0].base), ud_obj.operand[1].lval.ubyte & 0x0f);
+                                    OUTPUT_STRING("and tmp1, tmp1, CF\n");
+                                }
+                                else
+                                {
+                                    OUTPUT_PARAMSTRING("and tmp1, %s, CF\n", X862LLSTR(ud_obj.operand[0].base));
+                                }
+                                OUTPUT_STRING("or eflags, eflags, tmp1\n");
+                            }
+
+                            if (ud_obj.mnemonic == UD_Ibtc)
+                            {
+                                OUTPUT_PARAMSTRING("xor %s, %s, (1 << %i)\n",
+                                    X862LLSTR(ud_obj.operand[0].base),
+                                    X862LLSTR(ud_obj.operand[0].base),
+                                    ud_obj.operand[1].lval.ubyte & 0x0f);
+                            }
+                            else
+                            {
+                                OUTPUT_PARAMSTRING("mov tmp1, (1 << %i)\n", ud_obj.operand[1].lval.ubyte & 0x0f);
+                                OUTPUT_STRING("not tmp1\n");
+                                OUTPUT_PARAMSTRING("and %s, %s, tmp1\n",
+                                    X862LLSTR(ud_obj.operand[0].base),
+                                    X862LLSTR(ud_obj.operand[0].base));
+                            }
+                        }
+                    }
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM)
+                {
+                    if (ud_obj.operand[0].size == 32)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (fixup[1] == NULL)
+                            {
+                                uint32_t value;
+
+                                value = ud_obj.operand[1].lval.ubyte & 0x1f;
+
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+                                memadr.align = 1;
+
+                                if (value >= 8)
+                                {
+                                    OUTPUT_PARAMSTRING("add tmpadr, tmpadr, %i\n", value >> 3);
+                                    value &= 7;
+                                }
+
+                                SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
+
+                                if (flags_to_write & FL_CARRY)
+                                {
+                                    SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                    if (value != 0)
+                                    {
+                                        OUTPUT_PARAMSTRING("lshr tmp4, tmp1, %i\n", value);
+                                        OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                    }
+                                    else
+                                    {
+                                        OUTPUT_STRING("and tmp4, tmp1, CF\n");
+                                    }
+                                    OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                                }
+
+                                if (ud_obj.mnemonic == UD_Ibtc)
+                                {
+                                    OUTPUT_STRING("mov tmp2, 0x1\n");
+                                    OUTPUT_PARAMSTRING("shl tmp2, tmp2, %i\n", value);
+                                    OUTPUT_STRING("xor tmp1, tmp1, tmp2\n");
+                                }
+                                else
+                                {
+                                    OUTPUT_STRING("mov tmp2, 0x1\n");
+                                    OUTPUT_PARAMSTRING("shl tmp2, tmp2, %i\n", value);
+                                    OUTPUT_STRING("not tmp2\n");
+                                    OUTPUT_STRING("and tmp1, tmp1, tmp2\n");
+                                }
+
+                                SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
+
+                                if (value >= 8)
+                                {
+                                    OUTPUT_PARAMSTRING("sub tmpadr, tmpadr, %i\n", value >> 3);
+                                }
+                            }
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x1f\n", X86REGSTR(ud_obj.operand[1].base));
+                            OUTPUT_PARAMSTRING("ashr tmp3, %s, 5\n", X86REGSTR(ud_obj.operand[1].base));
+                            OUTPUT_STRING("shl tmp3, tmp3, 2\n");
+                            OUTPUT_STRING("add tmpadr, tmpadr, tmp3\n");
+
+                            SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_STRING("lshr tmp4, tmp1, tmp2\n");
+                                OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("mov tmp4, 0x1\n");
+                            OUTPUT_STRING("shl tmp4, tmp4, tmp2\n");
+                            if (ud_obj.mnemonic == UD_Ibtc)
+                            {
+                                OUTPUT_STRING("xor tmp1, tmp1, tmp4\n");
+                            }
+                            else
+                            {
+                                OUTPUT_STRING("not tmp4\n");
+                                OUTPUT_STRING("and tmp1, tmp1, tmp4\n");
+                            }
+
+                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                        }
+                    }
+                    else if (ud_obj.operand[0].size == 16)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (fixup[1] == NULL)
+                            {
+                                uint32_t value;
+
+                                value = ud_obj.operand[1].lval.ubyte & 0x0f;
+
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                                SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                                if (flags_to_write & FL_CARRY)
+                                {
+                                    SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                    if (value != 0)
+                                    {
+                                        OUTPUT_PARAMSTRING("lshr tmp4, tmp1, %i\n", value);
+                                        OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                    }
+                                    else
+                                    {
+                                        OUTPUT_STRING("and tmp4, tmp1, CF\n");
+                                    }
+                                    OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                                }
+
+                                if (ud_obj.mnemonic == UD_Ibtc)
+                                {
+                                    OUTPUT_STRING("mov tmp2, 0x1\n");
+                                    OUTPUT_PARAMSTRING("shl tmp2, tmp2, %i\n", value);
+                                    OUTPUT_STRING("xor tmp1, tmp1, tmp2\n");
+                                }
+                                else
+                                {
+                                    OUTPUT_STRING("mov tmp2, 0x1\n");
+                                    OUTPUT_PARAMSTRING("shl tmp2, tmp2, %i\n", value);
+                                    OUTPUT_STRING("not tmp2\n");
+                                    OUTPUT_STRING("and tmp1, tmp1, tmp2\n");
+                                }
+
+                                SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                            }
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x0f\n", X86REGSTR(ud_obj.operand[1].base));
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_STRING("lshr tmp4, tmp1, tmp2\n");
+                                OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("mov tmp4, 0x1\n");
+                            OUTPUT_STRING("shl tmp4, tmp4, tmp2\n");
+                            if (ud_obj.mnemonic == UD_Ibtc)
+                            {
+                                OUTPUT_STRING("xor tmp1, tmp1, tmp4\n");
+                            }
+                            else
+                            {
+                                OUTPUT_STRING("not tmp4\n");
+                                OUTPUT_STRING("and tmp1, tmp1, tmp4\n");
+                            }
+
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                        }
+                    }
+                }
+            }
+            break;
+        case UD_Ibts:
+            {
+                /* ZF,OF,AF,SF,PF undefined, CF - modified */
+
+                if (ud_obj.operand[0].type == UD_OP_REG)
+                {
+                    if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                if (ud_obj.operand[1].lval.ubyte & 0x1f)
+                                {
+                                    OUTPUT_PARAMSTRING("lshr tmp1, %s, %i\n", X86REGSTR(ud_obj.operand[0].base), ud_obj.operand[1].lval.ubyte & 0x1f);
+                                    OUTPUT_STRING("and tmp1, tmp1, CF\n");
+                                }
+                                else
+                                {
+                                    OUTPUT_PARAMSTRING("and tmp1, %s, CF\n", X86REGSTR(ud_obj.operand[0].base));
+                                }
+                                OUTPUT_STRING("or eflags, eflags, tmp1\n");
+                            }
+
+                            OUTPUT_PARAMSTRING("or %s, %s, (1 << %i)\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base), ud_obj.operand[1].lval.ubyte & 0x1f);
+                        }
+                    }
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM)
+                {
+                    if (ud_obj.operand[0].size == 32)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x1f\n", X86REGSTR(ud_obj.operand[1].base));
+                            OUTPUT_PARAMSTRING("ashr tmp3, %s, 5\n", X86REGSTR(ud_obj.operand[1].base));
+                            OUTPUT_STRING("shl tmp3, tmp3, 2\n");
+                            OUTPUT_STRING("add tmpadr, tmpadr, tmp3\n");
+
+                            SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_STRING("lshr tmp4, tmp1, tmp2\n");
+                                OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("mov tmp4, 0x1\n");
+                            OUTPUT_STRING("shl tmp4, tmp4, tmp2\n");
+                            OUTPUT_STRING("or tmp1, tmp1, tmp4\n");
+
+                                SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            uint32_t value;
+
+                            value = ud_obj.operand[1].lval.ubyte & 0x1f;
+
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                // CF is the bit before it is set
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                if (value != 0)
+                                {
+                                    OUTPUT_PARAMSTRING("lshr tmp4, tmp1, %i\n", value);
+                                    OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                }
+                                else
+                                {
+                                    OUTPUT_STRING("and tmp4, tmp1, CF\n");
+                                }
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_PARAMSTRING("or tmp1, tmp1, (1 << %i)\n", value);
+
+                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                        }
+                    }
+                    else if (ud_obj.operand[0].size == 16)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_IMM)
+                        {
+                            if (fixup[1] == NULL)
+                            {
+                                uint32_t value;
+
+                                value = ud_obj.operand[1].lval.ubyte & 0x0f;
+
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                                SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                                if (flags_to_write & FL_CARRY)
+                                {
+                                    // CF is the bit before it is set
+                                    SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                    if (value != 0)
+                                    {
+                                        OUTPUT_PARAMSTRING("lshr tmp4, tmp1, %i\n", value);
+                                        OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                    }
+                                    else
+                                    {
+                                        OUTPUT_STRING("and tmp4, tmp1, CF\n");
+                                    }
+                                    OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                                }
+
+                                OUTPUT_STRING("mov tmp2, 0x1\n");
+                                OUTPUT_PARAMSTRING("shl tmp2, tmp2, %i\n", value);
+                                OUTPUT_STRING("or tmp1, tmp1, tmp2\n");
+
+                                SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                            }
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_PARAMSTRING("and tmp2, %s, 0x0f\n", X86REGSTR(ud_obj.operand[1].base));
+                                OUTPUT_STRING("lshr tmp4, tmp1, tmp2\n");
+                                OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("mov tmp4, 0x1\n");
+                            OUTPUT_PARAMSTRING("shl tmp4, tmp4, %s\n", X86REGSTR(ud_obj.operand[1].base));
+                            OUTPUT_STRING("and tmp4, tmp4, 0x0f\n");
+                            OUTPUT_STRING("or tmp1, tmp1, tmp4\n");
+
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                        }
+                    }
+                }
             }
             break;
         case UD_Icall:
@@ -2924,7 +3456,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     if (altaction == NULL)
                     {
-                        OUTPUT_STRING("ACTION_CALL\n");
+                        OUTPUT_ACTION("ACTION_CALL\n");
 
                         OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
 
@@ -2939,30 +3471,62 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 else if (ud_obj.operand[0].type == UD_OP_MEM &&
                          ud_obj.operand[0].size == 32)
                 {
-                    OUTPUT_STRING("ACTION_CALL\n");
-
-                    SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
-
-                    SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP2);
-
-                    if (ud_obj.br_far)
+                    if (extrn[0] != NULL && extrn[0]->is_import)
                     {
-                        OUTPUT_STRING("PUSH 0\n");
+                        if (ud_obj.operand[0].base == UD_NONE &&
+                            ud_obj.operand[0].index == UD_NONE
+                           )
+                        {
+                            OUTPUT_ACTION("ACTION_CALL\n");
+                            OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
+                            OUTPUT_PARAMSTRING("tcall %s\n", extrn[0]->proc);
+                        }
                     }
+                    else
+                    {
+                        OUTPUT_ACTION("ACTION_CALL\n");
 
-                    OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
 
-                    OUTPUT_STRING("tcall tmp2\n");
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP2);
+
+                        if (ud_obj.br_far)
+                        {
+                            OUTPUT_STRING("PUSH 0\n");
+                        }
+
+                        OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
+
+                        if (SR_is_guest_address_jump((uint32_t) ud_obj.insn_offset))
+                        {
+                            // the memory holds an address of the guest's code
+                            OUTPUT_STRING("call x86_resolve_guest_code tmp2\n");
+                            OUTPUT_STRING("tcall tmp0\n");
+                        }
+                        else
+                        {
+                            OUTPUT_STRING("tcall tmp2\n");
+                        }
+                    }
                 }
                 else if (fixup[0] == NULL &&
                          ud_obj.operand[0].type == UD_OP_REG &&
                          ud_obj.operand[0].size == 32)
                 {
-                    OUTPUT_STRING("ACTION_CALL\n");
+                    OUTPUT_ACTION("ACTION_CALL\n");
 
                     OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
 
-                    OUTPUT_PARAMSTRING("tcall %s\n", X86REGSTR(ud_obj.operand[0].base));
+                    if (SR_is_guest_address_jump((uint32_t) ud_obj.insn_offset))
+                    {
+                        // the register holds an address of the guest's code
+                        OUTPUT_PARAMSTRING("call x86_resolve_guest_code %s\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("tcall tmp0\n");
+                    }
+                    else
+                    {
+                        OUTPUT_PARAMSTRING("tcall %s\n", X86REGSTR(ud_obj.operand[0].base));
+                    }
                 }
                 else if (fixup[0] != NULL &&
                          ud_obj.operand[0].type == UD_OP_JIMM &&
@@ -2986,7 +3550,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     if (altaction == NULL)
                     {
-                        OUTPUT_STRING("ACTION_CALL\n");
+                        OUTPUT_ACTION("ACTION_CALL\n");
 
                         OUTPUT_PARAMSTRING("PUSH %s\n", cLabel);
 
@@ -4443,11 +5007,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         if (backward)
                         {
-                            OUTPUT_STRING("ACTION_OPTIMIZED_CONDITIONAL_JUMP_BACKWARD\n");
+                            OUTPUT_ACTION("ACTION_OPTIMIZED_CONDITIONAL_JUMP_BACKWARD\n");
                         }
                         else
                         {
-                            OUTPUT_STRING("ACTION_OPTIMIZED_CONDITIONAL_JUMP_FORWARD\n");
+                            OUTPUT_ACTION("ACTION_OPTIMIZED_CONDITIONAL_JUMP_FORWARD\n");
                         }
 
                         if (jumpifzero)
@@ -4463,11 +5027,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (backward)
                         {
-                            OUTPUT_STRING("ACTION_CONDITIONAL_JUMP_BACKWARD\n");
+                            OUTPUT_ACTION("ACTION_CONDITIONAL_JUMP_BACKWARD\n");
                         }
                         else
                         {
-                            OUTPUT_STRING("ACTION_CONDITIONAL_JUMP_FORWARD\n");
+                            OUTPUT_ACTION("ACTION_CONDITIONAL_JUMP_FORWARD\n");
                         }
 
 
@@ -4628,16 +5192,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (backward)
                         {
-                            OUTPUT_STRING("ACTION_UNCONDITIONAL_SHORT_JUMP_BACKWARD\n");
+                            OUTPUT_ACTION("ACTION_UNCONDITIONAL_SHORT_JUMP_BACKWARD\n");
                         }
                         else
                         {
-                            OUTPUT_STRING("ACTION_UNCONDITIONAL_SHORT_JUMP_FORWARD\n");
+                            OUTPUT_ACTION("ACTION_UNCONDITIONAL_SHORT_JUMP_FORWARD\n");
                         }
                     }
                     else
                     {
-                        OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                        OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
                     }
 
                     OUTPUT_PARAMSTRING("tcall %s\n", cAddress);
@@ -4645,21 +5209,51 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 else if (ud_obj.operand[0].type == UD_OP_MEM &&
                          ud_obj.operand[0].size == 32)
                 {
-                    OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                    if (extrn[0] != NULL && extrn[0]->is_import)
+                    {
+                        if (ud_obj.operand[0].base == UD_NONE &&
+                            ud_obj.operand[0].index == UD_NONE
+                           )
+                        {
+                            OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
+                            OUTPUT_PARAMSTRING("tcall %s\n", extrn[0]->proc);
+                        }
+                    }
+                    else
+                    {
+                        OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
 
-                    SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
 
-                    SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
 
-                    OUTPUT_STRING("tcall tmp1\n");
+                        if (SR_is_guest_address_jump((uint32_t) ud_obj.insn_offset))
+                        {
+                            OUTPUT_STRING("call x86_resolve_guest_code tmp1\n");
+                            OUTPUT_STRING("tcall tmp0\n");
+                        }
+                        else
+                        {
+                            OUTPUT_STRING("tcall tmp1\n");
+                        }
+                    }
                 }
                 else if (fixup[0] == NULL &&
                          ud_obj.operand[0].type == UD_OP_REG &&
                          ud_obj.operand[0].size == 32)
                 {
-                    OUTPUT_STRING("ACTION_UNCONDITIONAL_JUMP\n");
+                    OUTPUT_ACTION("ACTION_UNCONDITIONAL_JUMP\n");
 
-                    OUTPUT_PARAMSTRING("tcall %s\n", X86REGSTR(ud_obj.operand[0].base));
+                    if (SR_is_guest_address_jump((uint32_t) ud_obj.insn_offset))
+                    {
+                        // the register holds an address of the guest's code
+                        OUTPUT_PARAMSTRING("call x86_resolve_guest_code %s\n", X86REGSTR(ud_obj.operand[0].base));
+                        OUTPUT_STRING("tcall tmp0\n");
+                    }
+                    else
+                    {
+                        OUTPUT_PARAMSTRING("tcall %s\n", X86REGSTR(ud_obj.operand[0].base));
+                    }
                 }
             }
             break;
@@ -4789,11 +5383,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (backward)
                 {
-                    OUTPUT_STRING("ACTION_LOOP_BACKWARD\n");
+                    OUTPUT_ACTION("ACTION_LOOP_BACKWARD\n");
                 }
                 else
                 {
-                    OUTPUT_STRING("ACTION_LOOP_FORWARD\n");
+                    OUTPUT_ACTION("ACTION_LOOP_FORWARD\n");
                 }
 
                 OUTPUT_STRING("sub ecx, ecx, 1\n");
@@ -4898,6 +5492,36 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp0\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                         }
                     }
+                    else if (ud_obj.mnemonic == UD_Imov &&
+                        ud_obj.operand[1].type == UD_OP_MEM &&
+                        ud_obj.operand[1].base == UD_NONE &&
+                        ud_obj.operand[1].index == UD_NONE &&
+                        ud_obj.operand[1].size == 32 &&
+                        fixup[1] == NULL &&
+                        (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI) &&
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                       )
+                    {
+                        // mov reg, fs:[const]
+
+                        OUTPUT_PARAMSTRING("call x86_read_fs_dword 0x%x\n", ud_obj.operand[1].lval.udword);
+                        OUTPUT_PARAMSTRING("mov %s, tmp0\n", X86REGSTR(ud_obj.operand[0].base));
+                    }
+                    else if (ud_obj.mnemonic == UD_Imov &&
+                        ud_obj.operand[1].type == UD_OP_MEM &&
+                        (ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI) &&
+                        ud_obj.operand[1].index == UD_NONE &&
+                        ud_obj.operand[1].lval.udword == 0 &&
+                        fixup[1] == NULL &&
+                        (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI) &&
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                       )
+                    {
+                        // mov reg, fs:[reg]
+
+                        OUTPUT_PARAMSTRING("call x86_read_fs_dword %s\n", X86REGSTR(ud_obj.operand[1].base));
+                        OUTPUT_PARAMSTRING("mov %s, tmp0\n", X86REGSTR(ud_obj.operand[0].base));
+                    }
                     else if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
                     {
                         if (ud_obj.operand[1].type == UD_OP_REG)
@@ -4913,9 +5537,21 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[1].type == UD_OP_MEM)
                         {
-                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_READ, ZERO_EXTEND, &memadr);
+                            if (extrn[1] != NULL && extrn[1]->is_import)
+                            {
+                                if (ud_obj.operand[1].base == UD_NONE &&
+                                    ud_obj.operand[1].index == UD_NONE
+                                   )
+                                {
+                                    OUTPUT_PARAMSTRING("mov %s, %s\n", X86REGSTR(ud_obj.operand[0].base), extrn[1]->proc);
+                                }
+                            }
+                            else
+                            {
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_READ, ZERO_EXTEND, &memadr);
 
-                            SR_disassemble_read_mem_word(cOutput, &memadr, X862LLREG(ud_obj.operand[0].base));
+                                SR_disassemble_read_mem_word(cOutput, &memadr, X862LLREG(ud_obj.operand[0].base));
+                            }
                         }
                         else if (ud_obj.operand[1].type == UD_OP_IMM)
                         {
@@ -5070,6 +5706,36 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                             OUTPUT_PARAMSTRING("call x86_mov_mem_reg_%i 0x%x, 0x%x\n", ud_obj.operand[1].size, ud_obj.operand[0].lval.udword, value);
                         }
+                    }
+                    else if (ud_obj.mnemonic == UD_Imov &&
+                        ud_obj.operand[0].base == UD_NONE &&
+                        ud_obj.operand[0].index == UD_NONE &&
+                        ud_obj.operand[0].size == 32 &&
+                        fixup[0] == NULL &&
+                        fixup[1] == NULL &&
+                        ud_obj.operand[1].type == UD_OP_REG &&
+                        ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                       )
+                    {
+                        // mov fs:[const], reg
+
+                        OUTPUT_PARAMSTRING("call x86_write_fs_dword 0x%x, %s\n", ud_obj.operand[0].lval.udword, X86REGSTR(ud_obj.operand[1].base));
+                    }
+                    else if (ud_obj.mnemonic == UD_Imov &&
+                        ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI &&
+                        ud_obj.operand[0].index == UD_NONE &&
+                        ud_obj.operand[0].lval.udword == 0 &&
+                        fixup[0] == NULL &&
+                        fixup[1] == NULL &&
+                        ud_obj.operand[1].type == UD_OP_REG &&
+                        ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI &&
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                       )
+                    {
+                        // mov fs:[reg], reg
+
+                        OUTPUT_PARAMSTRING("call x86_write_fs_dword %s, %s\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[1].base));
                     }
                     else if (ud_obj.operand[0].size == 32)
                     {
@@ -5622,9 +6288,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AH && ud_obj.operand[0].base <= UD_R_BH)
                     {
-                        OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
-                        OUTPUT_STRING("xor tmp1, tmp1, 0xff\n");
-                        OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                        // the DOS line through tmp1, the Windows line by one xor (80.2.7: one of them)
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
+                            OUTPUT_STRING("xor tmp1, tmp1, 0xff\n");
+                            OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                        }
+                        else
+                        {
+                            OUTPUT_PARAMSTRING("xor %s, %s, 0xff00\n", LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)), LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)));
+                        }
                     }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
@@ -5745,13 +6419,35 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
                     {
-                        OUTPUT_STRING("POP tmp1\n");
+                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_STRING("POP tmp1\n");
+                        }
+                        else
+                        {
+                            // pop r16: the stack pointer changes by 2
+                            OUTPUT_STRING("load16z tmp1, esp, 1\n");
+                            OUTPUT_STRING("add esp, esp, 2\n");
+                        }
                         OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                     }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
                 {
-                    if (ud_obj.operand[0].size == 32)
+                    if (ud_obj.operand[0].base == UD_NONE &&
+                        ud_obj.operand[0].index == UD_NONE &&
+                        ud_obj.operand[0].size == 32 &&
+                        fixup[0] == NULL &&
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                       )
+                    {
+                        // pop dword fs:[const]
+
+                        OUTPUT_STRING("POP tmp1\n");
+                        OUTPUT_PARAMSTRING("call x86_write_fs_dword 0x%x, tmp1\n", ud_obj.operand[0].lval.udword);
+                    }
+                    else if (ud_obj.operand[0].size == 32)
                     {
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
@@ -5763,7 +6459,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
-                        OUTPUT_STRING("POP tmp1\n");
+                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_STRING("POP tmp1\n");
+                        }
+                        else
+                        {
+                            OUTPUT_STRING("load16z tmp1, esp, 1\n");
+                            OUTPUT_STRING("add esp, esp, 2\n");
+                        }
 
                         SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
                     }
@@ -5784,21 +6489,19 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 OUTPUT_STRING("POPAD\n");
             }
             break;
-        case UD_Ipopfd:
         case UD_Ipopfw:
+            {
+                /* all flags modified (low 16 bits) */
+
+                // the DOS line pops 4 bytes, as its pushfw pushes them (and push/pop of a 16-bit register), 2 with exact_push16
+                OUTPUT_STRING((SR_PLATFORM_DOS && !exact_push16)?"POPFD\n":"POPFW\n");
+            }
+            break;
+        case UD_Ipopfd:
             {
                 /* all flags modified */
 
-                /* exact_push16 (SR.cfg): a popfw (66 9d) takes two bytes off
-                 * the stack, as a 16-bit pop does */
-                if (exact_push16 && ud_obj.opr_mode == 16)
-                {
-                    OUTPUT_STRING("POPFW\n");
-                }
-                else
-                {
-                    OUTPUT_STRING("POPFD\n");
-                }
+                OUTPUT_STRING("POPFD\n");
             }
             break;
         case UD_Ipush:
@@ -5867,13 +6570,35 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else
                         {
-                            OUTPUT_PARAMSTRING("PUSH %s\n", X862LLSTR(ud_obj.operand[0].base));
+                            // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                            if (SR_PLATFORM_DOS)
+                            {
+                                OUTPUT_PARAMSTRING("PUSH %s\n", X862LLSTR(ud_obj.operand[0].base));
+                            }
+                            else
+                            {
+                                // push r16: the stack pointer changes by 2
+                                OUTPUT_STRING("sub esp, esp, 2\n");
+                                OUTPUT_PARAMSTRING("store16 %s, esp, 1\n", X862LLSTR(ud_obj.operand[0].base));
+                            }
                         }
                     }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
                 {
-                    if (ud_obj.operand[0].size == 32)
+                    if (ud_obj.operand[0].base == UD_NONE &&
+                        ud_obj.operand[0].index == UD_NONE &&
+                        ud_obj.operand[0].size == 32 &&
+                        fixup[0] == NULL &&
+                        !SR_PLATFORM_DOS && ud_obj.pfx_seg == UD_R_FS
+                       )
+                    {
+                        // push dword fs:[const]
+
+                        OUTPUT_PARAMSTRING("call x86_read_fs_dword 0x%x\n", ud_obj.operand[0].lval.udword);
+                        OUTPUT_STRING("PUSH tmp0\n");
+                    }
+                    else if (ud_obj.operand[0].size == 32)
                     {
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
 
@@ -5887,7 +6612,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
 
-                        OUTPUT_STRING("PUSH tmp1\n");
+                        // 16 bits on the stack: the DOS line moves esp by 4 (by 2 with exact_push16, above), the Windows line by 2
+                        if (SR_PLATFORM_DOS)
+                        {
+                            OUTPUT_STRING("PUSH tmp1\n");
+                        }
+                        else
+                        {
+                            OUTPUT_STRING("sub esp, esp, 2\n");
+                            OUTPUT_STRING("store16 tmp1, esp, 1\n");
+                        }
                     }
                 }
                 else if (fixup[0] == NULL &&
@@ -5897,7 +6631,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                     value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[0]), SIGN_EXTEND);
 
-                    OUTPUT_PARAMSTRING("PUSH 0x%x\n", value);
+                    if (!SR_PLATFORM_DOS && ud_obj.opr_mode == 16)
+                    {
+                        // push imm16: the stack pointer changes by 2
+                        OUTPUT_STRING("sub esp, esp, 2\n");
+                        OUTPUT_PARAMSTRING("store16 0x%x, esp, 1\n", value & 0xffff);
+                    }
+                    else
+                    {
+                        OUTPUT_PARAMSTRING("PUSH 0x%x\n", value);
+                    }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_IMM)
                 {
@@ -5922,20 +6665,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             }
             break;
         case UD_Ipushfd:
+            {
+                /* no flags affected */
+                OUTPUT_STRING("PUSHFD\n");
+            }
+            break;
         case UD_Ipushfw:
             {
                 /* no flags affected */
-
-                /* exact_push16 (SR.cfg): a pushfw (66 9c) puts two bytes on
-                 * the stack, as a 16-bit push does */
-                if (exact_push16 && ud_obj.opr_mode == 16)
-                {
-                    OUTPUT_STRING("PUSHFW\n");
-                }
-                else
-                {
-                    OUTPUT_STRING("PUSHFD\n");
-                }
+                // the DOS line pushes 4 bytes (as push of a 16-bit register), 2 with exact_push16
+                OUTPUT_STRING((SR_PLATFORM_DOS && !exact_push16)?"PUSHFD\n":"PUSHFW\n");
             }
             break;
         case UD_Ircl:
@@ -6085,7 +6824,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                     }
                 }
-                else if (ud_obj.operand[0].type == UD_OP_MEM &&
+                // rcl m,1: the DOS line computes OF with RCL1_ON_TMP1 (also for m8), the Windows line
+                // from the two top bits of the operand
+                else if (ud_obj.operand[0].type == UD_OP_MEM && SR_PLATFORM_DOS &&
                          (ud_obj.operand[1].type == UD_OP_CONST || (ud_obj.operand[1].type == UD_OP_IMM && SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) == 1)))
                 {
                     SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
@@ -6106,6 +6847,64 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP1, READ8TO32ZERO);
                         RCL1_ON_TMP1(8, 0x80)
                         SR_disassemble_write_mem_byte(cOutput, &memadr, LR_TMP1, WRITE8LOW);
+                    }
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM && (ud_obj.operand[0].size == 32 || ud_obj.operand[0].size == 16))
+                {
+                    if (ud_obj.operand[1].type == UD_OP_CONST ||
+                        (ud_obj.operand[1].type == UD_OP_IMM && (SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % ((ud_obj.operand[0].size == 32) ? 32 : 17) == 1))
+                    {
+                        int msb;
+
+                        msb = ud_obj.operand[0].size - 1;
+
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                        if (ud_obj.operand[0].size == 32)
+                        {
+                            SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+                        }
+                        else
+                        {
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+                        }
+
+                        OUTPUT_STRING("and tmp3, eflags, CF\n");
+
+                        if (Tflags_to_write & (FL_CARRY | FL_OVERFLOW))
+                        {
+                            SR_disassemble_change_flags(pOutput, Tflags_to_write & (FL_CARRY | FL_OVERFLOW), 0, 0);
+                        }
+
+                        if (Tflags_to_write & FL_CARRY)
+                        {
+                            OUTPUT_PARAMSTRING("lshr tmp2, tmp1, %i - CF_SHIFT\n", msb);
+                            OUTPUT_STRING("and tmp2, tmp2, CF\n");
+                            OUTPUT_STRING("or eflags, eflags, tmp2\n");
+                        }
+
+                        if (Tflags_to_write & FL_OVERFLOW)
+                        {
+                            /* OF = MSB(result) XOR CF: the two top bits of the operand */
+                            OUTPUT_STRING("shl tmp2, tmp1, 1\n");
+                            OUTPUT_STRING("xor tmp2, tmp2, tmp1\n");
+                            OUTPUT_PARAMSTRING("lshr tmp2, tmp2, %i\n", msb);
+                            OUTPUT_STRING("and tmp2, tmp2, 1\n");
+                            OUTPUT_STRING("shl tmp2, tmp2, OF_SHIFT\n");
+                            OUTPUT_STRING("or eflags, eflags, tmp2\n");
+                        }
+
+                        OUTPUT_STRING("shl tmp1, tmp1, 1\n");
+                        OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
+
+                        if (ud_obj.operand[0].size == 32)
+                        {
+                            SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                        }
+                        else
+                        {
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                        }
                     }
                 }
 
@@ -6452,6 +7251,45 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         }
                     }
+                    else if (ud_obj.operand[0].size == 16)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_CONST ||
+                            (ud_obj.operand[1].type == UD_OP_IMM && (SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % 17 == 1))
+                        {
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                            OUTPUT_STRING("and tmp3, eflags, CF\n");
+
+                            if (Tflags_to_write & (FL_CARRY | FL_OVERFLOW))
+                            {
+                                SR_disassemble_change_flags(pOutput, Tflags_to_write & (FL_CARRY | FL_OVERFLOW), 0, 0);
+                            }
+
+                            if (Tflags_to_write & FL_CARRY)
+                            {
+                                OUTPUT_STRING("and tmp2, tmp1, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp2\n");
+                            }
+
+                            OUTPUT_STRING("shl tmp3, tmp3, 15\n");
+
+                            if (Tflags_to_write & FL_OVERFLOW)
+                            {
+                                /* OF = MSB(mem) XOR CF */
+                                OUTPUT_STRING("xor tmp2, tmp1, tmp3\n");
+                                OUTPUT_STRING("and tmp2, tmp2, 0x8000\n");
+                                OUTPUT_STRING("lshr tmp2, tmp2, 15 - OF_SHIFT\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp2\n");
+                            }
+
+                            OUTPUT_STRING("lshr tmp1, tmp1, 1\n");
+                            OUTPUT_STRING("or tmp1, tmp1, tmp3\n");
+
+                            SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
+                        }
+                    }
                 }
 
             }
@@ -6601,6 +7439,31 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AL && ud_obj.operand[0].base <= UD_R_BL)
                     {
+                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        {
+                        }
+                        else if (ud_obj.operand[1].type == UD_OP_IMM || ud_obj.operand[1].type == UD_OP_CONST)
+                        {
+                            uint32_t value;
+
+                            if (ud_obj.operand[1].type == UD_OP_CONST)
+                            {
+                                value = 1;
+                            }
+                            else
+                            {
+                                value = (SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f) % 8;
+                            }
+
+                            if (value == 0)
+                            {
+                                flags_write = 0;
+                            }
+                            else
+                            {
+                                SR_llasm_helper_rol_8(ud_obj.mnemonic, X868L2LLREG(ud_obj.operand[0].base), 0, value);
+                            }
+                        }
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AH && ud_obj.operand[0].base <= UD_R_BH)
                     {
@@ -6627,6 +7490,40 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             else
                             {
                                 SR_llasm_helper_rol_8(ud_obj.mnemonic, X868H2LLREG(ud_obj.operand[0].base), 8, value);
+                            }
+                        }
+                    }
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM)
+                {
+                    if (ud_obj.operand[0].size == 32)
+                    {
+                        if (ud_obj.operand[1].type == UD_OP_IMM || ud_obj.operand[1].type == UD_OP_CONST)
+                        {
+                            uint32_t value;
+
+                            if (ud_obj.operand[1].type == UD_OP_CONST)
+                            {
+                                value = 1;
+                            }
+                            else
+                            {
+                                value = SR_disassemble_get_value(&(ud_obj.operand[1]), ZERO_EXTEND) & 0x1f;
+                            }
+
+                            if (value == 0)
+                            {
+                                flags_write = 0;
+                            }
+                            else
+                            {
+                                SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                                SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+
+                                SR_llasm_helper_rol_32(ud_obj.mnemonic, LR_TMP1, value);
+
+                                SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
                             }
                         }
                     }
@@ -7513,6 +8410,13 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
                             {
                                 if (SR_llasm_helper_and_8l(ud_obj.mnemonic, LR_TMP1, X868L2LLREG(ud_obj.operand[0].base), X868L2LLREG(ud_obj.operand[1].base), 0))
+                                {
+                                    flags_write = flags_to_write;
+                                }
+                            }
+                            else if (ud_obj.operand[1].base >= UD_R_AH && ud_obj.operand[1].base <= UD_R_BH)
+                            {
+                                if (SR_llasm_helper_and_8l(ud_obj.mnemonic, LR_TMP1, X868L2LLREG(ud_obj.operand[0].base), X868H2LLREG(ud_obj.operand[1].base), 8))
                                 {
                                     flags_write = flags_to_write;
                                 }
@@ -8700,5 +9604,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
 #undef OUTPUT_PARAMSTRING
 #undef OUTPUT_STRING
+#undef OUTPUT_ACTION
 }
 
