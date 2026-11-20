@@ -6595,17 +6595,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AH && ud_obj.operand[0].base <= UD_R_BH)
                     {
-                        // the DOS line through tmp1, the Windows line by one xor (80.2.7: one of them)
-                        if (SR_PLATFORM_DOS)
-                        {
-                            OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
-                            OUTPUT_STRING("xor tmp1, tmp1, 0xff\n");
-                            OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
-                        }
-                        else
-                        {
-                            OUTPUT_PARAMSTRING("xor %s, %s, 0xff00\n", LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)), LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)));
-                        }
+                        OUTPUT_PARAMSTRING("xor %s, %s, 0xff00\n", LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)), LLREGSTR(X868H2LLREG(ud_obj.operand[0].base)));
                     }
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
