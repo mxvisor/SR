@@ -88,7 +88,6 @@ output_data *SR_disassemble_offset_init_output(unsigned int SecNum, uint_fast32_
 
 /* ************************************************************************** */
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_disassemble_ignore_instructions(Word_t Index, int Value, void *data)
 {
 #define DATA ((unsigned int)(uintptr_t) data)
@@ -145,7 +144,6 @@ static int SR_replacement_ends_flow(const char *instr)
     return (instr + length - last == 4 && strncmp(last, "endp", 4) == 0)?1:0;
 }
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 /* a label of the data that only a replacement names (no relocation points
  * there): the address after a call whose callee takes its return address */
 static void SR_label_replacement_data(replace_data *item, void *data)
@@ -164,7 +162,6 @@ static void SR_label_replacement_data(replace_data *item, void *data)
         if (output != NULL && output->type != OT_INSTRUCTION) output->has_label = 1;
     }
 }
-#endif
 
 static void SR_disassemble_replace_instructions(replace_data *item, void *data)
 {
@@ -196,9 +193,7 @@ static void SR_disassemble_replace_instructions(replace_data *item, void *data)
 
 #undef DATA
 }
-#endif
 
-#if ((OUTPUT_TYPE == OUT_X86) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
 static void SR_remove_nops(unsigned int Entry, uint_fast32_t begin_ofs, uint_fast32_t end_ofs)
 {
     output_data *first;
@@ -378,9 +373,7 @@ static void SR_disassemble_create_aligns_data(output_data *item, void *data)
 
 #undef DATA
 }
-#endif
 
-#if ((OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
 static void SR_disassemble_create_regions(bound_data *item, void *data)
 {
     output_data *output;
@@ -428,11 +421,9 @@ static void SR_disassemble_create_regions(bound_data *item, void *data)
 
 #undef DATA
 }
-#endif
 
 /* ************************************************************************** */
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 /* ************************************************************************** */
 
 // Flags that a region reads before it writes them are written by the regions
@@ -670,9 +661,7 @@ done:
 
     return ret;
 }
-#endif
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 /* self_modifying_code (SR.cfg): the instructions whose bytes after the first a
  * fixup points to.  The program writes an operand of such an instruction (an
  * immediate or a displacement, patched before an inner loop runs); SR gives each
@@ -789,44 +778,30 @@ static void SR_smc_collect(void)
         fprintf(stderr, "Self-modifying code: %s, bytes 0x%x written\n", label, (unsigned int) smc_list[i].written);
     }
 }
-#endif
 
 int SR_full_disassembly(void)
 {
     unsigned int index;
     int finished, ret;
-#if (OUTPUT_TYPE != OUT_ORIG)
     uint_fast32_t offset;
-#endif
-#if ((OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
     output_data *output;
     region_data *region;
     replace_data *replace;
-#endif
-#if ((OUTPUT_TYPE == OUT_X86) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
     Entry_region ER;
-#endif
     Word_t entry_index;
 
 
-#if (OUTPUT_TYPE == OUT_ORIG)
-    ret = 0;
-#endif
 
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     for (index = 0; index < num_sections; index++)
     {
         section_ignored_list_ForEach(index, &SR_disassemble_ignore_instructions, (void *)(uintptr_t) index);
         section_replace_list_ForEach(index, &SR_disassemble_replace_instructions, (void *)(uintptr_t) index);
     }
-#endif
 
-#if (OUTPUT_TYPE == OUT_LLASM)
     ret = init_udis86_dep();
 
     if (ret) return ret;
-#endif
 
     finished = 0;
 
@@ -843,31 +818,21 @@ int SR_full_disassembly(void)
             {
                 finished = 0;
 
-#if (OUTPUT_TYPE != OUT_ORIG)
                 offset = (uint_fast32_t)entry_index;
-#endif
                 section_entry_list_Delete(index, entry_index);
 
-#if (OUTPUT_TYPE == OUT_NATIVE)
-                ret = SR_disassemble_offset_windows(index, offset);
-#endif
-#if ((OUTPUT_TYPE == OUT_X86) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
                 ret = SR_disassemble_offset_win32(index, offset);
-#endif
 
                 if (ret) return ret;
             }
         }
     }
 
-#if (OUTPUT_TYPE == OUT_LLASM)
     if (self_modifying_code)
     {
         SR_smc_collect();
     }
-#endif
 
-#if ((OUTPUT_TYPE == OUT_X86) || (OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
     // align code and data in code segments
     for (index = 0; index < num_sections; index++)
     {
@@ -885,17 +850,13 @@ int SR_full_disassembly(void)
 
         section_output_list_ForEach(index, &SR_disassemble_create_aligns_data, (void *) &ER);
     }
-#endif
 
-#if (OUTPUT_TYPE == OUT_LLASM)
     // the data an instruction replacement names (loc_X in its text) gets a label
     for (index = 0; index < num_sections; index++)
     {
         section_replace_list_ForEach(index, &SR_label_replacement_data, NULL);
     }
-#endif
 
-#if ((OUTPUT_TYPE == OUT_LLASM) || (OUTPUT_TYPE == OUT_X64))
     // create regions from bounds
     for (index = 0; index < num_sections; index++)
     {
@@ -918,7 +879,6 @@ int SR_full_disassembly(void)
     }
 
 
-#if (OUTPUT_TYPE == OUT_LLASM)
     // flags that regions read before they write them
     for (index = 0; index < num_sections; index++)
     {
@@ -927,7 +887,6 @@ int SR_full_disassembly(void)
         ret = SR_llasm_propagate_flags(index);
         if (ret) return ret;
     }
-#endif
 
     // process regions
     for (index = 0; index < num_sections; index++)
@@ -944,11 +903,7 @@ int SR_full_disassembly(void)
 
             if (replace == NULL)
             {
-#if (OUTPUT_TYPE == OUT_LLASM)
                 ret = SR_disassemble_region_llasm(index, region);
-#elif (OUTPUT_TYPE == OUT_X64)
-                ret = SR_disassemble_region_x64(index, region);
-#endif
 
                 if (ret) return ret;
             }
@@ -964,7 +919,6 @@ int SR_full_disassembly(void)
             }*/
         }
     }
-#endif
 
     return 0;
 }

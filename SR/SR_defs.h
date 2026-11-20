@@ -39,26 +39,6 @@
 
 #define MAX_SECTIONS 32
 
-#define OUT_ORIG 0
-#define OUT_NATIVE 1     // the output of the platform itself: DOS (SR) or Windows (SRW)
-#define OUT_X86 2
-#define OUT_ARM_LINUX 4
-#define OUT_LLASM 7
-#define OUT_X64 8
-
-#define OUTPUT_TYPE  OUT_X86
-
-#if (OUTPUT_TYPE != OUT_ORIG)
-    //#define _CHK_HACK 1
-    #undef _CHK_HACK
-#endif
-
-#if (OUTPUT_TYPE == OUT_ARM_LINUX)
-    //#define EMULATE_FPU 0
-    #define EMULATE_FPU 1
-#elif (OUTPUT_TYPE == OUT_LLASM)
-    #define EMULATE_FPU 1
-#endif
 
 
 #if defined(__GNUC__)

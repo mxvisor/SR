@@ -299,19 +299,7 @@ int main (int argc, char *argv[])
 	if (-1 == nice(1)) {}
 #endif
 
-#if (OUTPUT_TYPE == OUT_ORIG)
-	fprintf(stderr, "Output type: Original\n");
-#elif (OUTPUT_TYPE == OUT_NATIVE)
-	fprintf(stderr, "Output type: Windows version\n");
-#elif (OUTPUT_TYPE == OUT_X86)
-	fprintf(stderr, "Output type: X86 version(s)\n");
-#elif (OUTPUT_TYPE == OUT_LLASM)
 	fprintf(stderr, "Output type: LLasm version\n");
-#elif (OUTPUT_TYPE == OUT_X64)
-	fprintf(stderr, "Output type: X64 version(s)\n");
-#else
-	#error unknown output type
-#endif
 
 
 	initialize_values();
@@ -370,7 +358,6 @@ int main (int argc, char *argv[])
 
 	fprintf(stderr, "\tSections in file: %i\n", num_sections);
 
-#if (OUTPUT_TYPE != OUT_ORIG)
 	write_log_time(stderr);
 	fprintf(stderr, "Loading source code information...\n");
 
@@ -381,7 +368,6 @@ int main (int argc, char *argv[])
 		deinitialize_values();
 		return 3;
 	}
-#endif
 
 	write_log_time(stderr);
 	fprintf(stderr, "Initial disassembly...\n");
@@ -399,7 +385,6 @@ int main (int argc, char *argv[])
 		return 5;
 	}
 
-#if (OUTPUT_TYPE != OUT_ORIG)
 	write_log_time(stderr);
 	fprintf(stderr, "Full disassembly...\n");
 	ret = SR_full_disassembly();
@@ -409,7 +394,6 @@ int main (int argc, char *argv[])
 		deinitialize_values();
 		return 6;
 	}
-#endif
 
 	write_log_time(stderr);
 	fprintf(stderr, "Writing output...\n");

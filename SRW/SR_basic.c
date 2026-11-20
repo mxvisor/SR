@@ -50,9 +50,6 @@ int SR_initial_disassembly(void)
             else
             {
                 if ( (section[Entry].type == ST_UDATA)
-//#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-//                  || (ofs >= section[Entry].size_in_file)
-//#endif
                 )
                 {
                     output->type = OT_UNITIALIZED;
@@ -81,7 +78,6 @@ void SR_get_label(char *cbuf, uint_fast32_t Address)
     sprintf(cbuf, "loc_%X", (unsigned int)Address);
 }
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 {
     output_data *output;
@@ -104,14 +100,11 @@ static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 
 #undef DATA
 }
-#endif
 
 static void SR_apply_fixup_export_init(export_data *item, void *data)
 {
     output_data *output;
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
     bound_data *bound;
-#endif
 
 #define DATA ((uint_fast32_t)(uintptr_t) data)
 
@@ -124,10 +117,8 @@ static void SR_apply_fixup_export_init(export_data *item, void *data)
     if (section[DATA].type == ST_CODE)
     {
         section_entry_list_Insert(DATA, item->ofs);
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
         bound = section_bound_list_Insert(DATA, item->ofs);
         if (bound != NULL) bound->begin = 1;
-#endif
     }
 
 #undef DATA
@@ -171,7 +162,6 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 
 #define DATA ((Entry_FILE *) data)
 
-#if (OUTPUT_TYPE != OUT_ORIG)
     // update address in memory
     if ((item->type == FT_NORMAL) &&
         section[DATA->Entry].type == ST_CODE
@@ -185,19 +175,14 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     {
         return;
     }
-#endif
 
 
     if (item->type != FT_SEGMENT && item->type != FT_IMAGEBASE)
     {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-        extrn = NULL;
-#else
         if (item->type == FT_16BITOFS)
         {
             return;
         }
-#endif
         extrn = section_extrn_list_FindEntryEqual(item->tsec, item->tofs);
 
         label_value = section_label_list_FindEntryEqual(item->tsec, item->tofs);
@@ -237,9 +222,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     }
     else
     {
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
         if (item->type == FT_SEGMENT) return;
-#endif
         extrn = NULL;
         sec = item->tsec;
         ofs = item->tofs;
@@ -419,12 +402,8 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 
                     if ( section[DATA->Entry].adr[item->sofs - 1] == 0xe8 )
                     {
-#if (OUTPUT_TYPE == OUT_LLASM)
                         // todo: arm
                         sprintf(cbuf3, "@call%s\ncall%s", cbuf2, cbuf2);
-#else
-                        sprintf(cbuf3, "call%s", cbuf2);
-#endif
 
                         output->str = strdup(cbuf3);
 
@@ -446,7 +425,6 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
         }
         else if (item->type == FT_SEGMENT || item->type == FT_16BITOFS)
         {
-#if (OUTPUT_TYPE == OUT_LLASM)
             // dseg/daddr take a single space-free expression (llasm splits
             // param1 on the first space), so emit label+N rather than
             // the parenthesized form used for call operands.
@@ -459,16 +437,12 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
             {
                 sprintf(cbuf3, "dseg %s%+i", cbuf, (int)((section[item->tsec].start + item->tofs) - (section[sec].start + ofs)));
             }
-#else
-            sprintf(cbuf3, "dw%s", cbuf2);
-#endif
 
             output->str = strdup(cbuf3);
             output->type = OT_OFFSET;
         }
         else
         {
-#if (OUTPUT_TYPE == OUT_LLASM)
             if (((sec == item->tsec) && (ofs == item->tofs)) ||
                 extrn != NULL)
             {
@@ -478,9 +452,6 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
             {
                 sprintf(cbuf3, "daddr %s%+i", cbuf, (int)((section[item->tsec].start + item->tofs) - (section[sec].start + ofs)));
             }
-#else
-            sprintf(cbuf3, "dd%s", cbuf2);
-#endif
 
             output->str = strdup(cbuf3);
             output->type = OT_OFFSET;
@@ -496,24 +467,10 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-    output_data *output;
-
-    output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);
-    if (output != NULL)
-    {
-        output->has_label = 1;
-    }
-
-    // insert program entry point into list of entries
-    section_entry_list_Insert(EIPObjectNum, EIP);
-#endif
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
         section_alias_list_ForEach(EF.Entry, &SR_apply_fixup_alias_init, (void *)(uintptr_t) EF.Entry);
-#endif
 
         section_export_list_ForEach(EF.Entry, &SR_apply_fixup_export_init, (void *)(uintptr_t) EF.Entry);
         section_fixup_list_ForEach(EF.Entry, &SR_apply_fixup_data_init, (void *)(uintptr_t) EF.Entry);

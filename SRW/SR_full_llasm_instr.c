@@ -32,7 +32,6 @@
 #undef DISPLAY_DISASSEMBLY
 
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 
 static const char *ll_regs_str[] = {
     "error",
@@ -8536,7 +8535,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 OUTPUT_STRING("or eax, eax, tmp0\n");
             }
             break;
-#if (EMULATE_FPU)
         case UD_Ifadd:
         case UD_Ifdiv:
         case UD_Ifmul:
@@ -9350,7 +9348,6 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             }
             break;
 
-#endif
         default:
             fprintf(stderr, "Error: unknown instruction - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
 
@@ -9427,11 +9424,3 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 #undef OUTPUT_STRING
 }
 
-#else
-
-int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, uint_fast32_t flags_to_write, uint_fast32_t *pflags_write, uint_fast32_t *pflags_read, int *plast_instruction)
-{
-    return 1;
-}
-
-#endif

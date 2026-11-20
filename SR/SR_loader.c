@@ -297,7 +297,6 @@ static void unload_file(memory_file *mem_file)
 }
 
 
-#if ((OUTPUT_TYPE != OUT_ORIG) && (OUTPUT_TYPE != OUT_NATIVE))
 static int LoadBssBorder(void)
 {
     char buf[8192];
@@ -362,11 +361,7 @@ static int LoadBssBorder(void)
         section[num_sections].start += BssOffset;
         section[num_sections].adr += BssOffset;
         section[num_sections].type = ST_UDATA;
-#if (OUTPUT_TYPE == OUT_ARM_LINUX)
-        strcpy(section[num_sections].name, ".bss");
-#else
         sprintf(section[num_sections].name, "useg%.2i", num_sections + 1);
-#endif
         num_sections++;
 
         section[BssObject].size = BssOffset + BssAlignMinus;
@@ -378,7 +373,6 @@ static int LoadBssBorder(void)
 
     return 0;
 }
-#endif
 
 static int add_fixup(unsigned int Entry, uint_fast32_t SourceOffset, uint_fast32_t TargetObject, int_fast32_t TargetOffset, fixup_type FixupType)
 {
@@ -615,19 +609,11 @@ int SR_LoadFile(const char *fname)
 
 			if (section[Entry].type == ST_CODE)
 			{
-#if (OUTPUT_TYPE == OUT_ARM_LINUX)
-				sprintf(section[Entry].name, ".text");
-#else
 				sprintf(section[Entry].name, "cseg%.2i", Entry + 1);
-#endif
 			}
 			else
 			{
-#if (OUTPUT_TYPE == OUT_ARM_LINUX)
-				sprintf(section[Entry].name, ".data");
-#else
 				sprintf(section[Entry].name, "dseg%.2i", Entry + 1);
-#endif
 			}
 
 			DstOffset = section[Entry].adr;
@@ -651,7 +637,6 @@ int SR_LoadFile(const char *fname)
 		}
 	}
 
-#if ((OUTPUT_TYPE != OUT_ORIG) && (OUTPUT_TYPE != OUT_NATIVE))
     // try to split uninitialized data into bss section
     if (LoadBssBorder())
     {
@@ -669,7 +654,6 @@ int SR_LoadFile(const char *fname)
             ESP = RelAdr;
         }
     }
-#endif
 
 	// create fixup table
 	{

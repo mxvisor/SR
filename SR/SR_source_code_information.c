@@ -218,7 +218,6 @@ static int SR_LoadSCI_fixup_do_not_interpret_as_code(FILE *file)
     return 0;
 }
 
-#if (OUTPUT_TYPE != OUT_NATIVE)
 static int SR_LoadSCI_external_procedures(FILE *file)
 {
     char buf[8192];
@@ -394,7 +393,6 @@ static int SR_LoadSCI_instruction_replacements(FILE *file)
     return 0;
 }
 
-#if ((OUTPUT_TYPE == OUT_ARM_LINUX) || (OUTPUT_TYPE == OUT_LLASM))
 static int SR_LoadSCI_unaligned_ebp_areas(FILE *file)
 {
     char buf[8192];
@@ -476,7 +474,6 @@ static int SR_LoadSCI_unaligned_esp_areas(FILE *file)
 
     return 0;
 }
-#endif
 
 static int SR_LoadSCI_instruction_flags(FILE *file)
 {
@@ -537,9 +534,7 @@ static int SR_LoadSCI_instruction_flags(FILE *file)
 
     return 0;
 }
-#endif
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 // addresses of the "jmp reg" instructions whose register holds an address of the guest's code
 // (not an encoded host offset): they go through x86_resolve_guest_code
 // "base loc_X": a fixup of a table of code addresses (or of the base of computed jump targets)
@@ -669,7 +664,6 @@ static int SR_LoadSCI_guest_address_jumps(FILE *file)
 
     return 0;
 }
-#endif
 
 int SR_LoadSCI(void)
 {
@@ -678,20 +672,14 @@ int SR_LoadSCI(void)
     const static char noret_procedures[] = "noret_procedures.sci";
     const static char code16_areas[] = "code16_areas.sci";
     const static char fixup_do_not_interpret_as_code[] = "fixup_do_not_interpret_as_code.sci";
-#if (OUTPUT_TYPE != OUT_NATIVE)
     const static char external_procedures[] = "external_procedures.sci";
     const static char global_aliases[] = "global_aliases.sci";
     const static char instruction_replacements[] = "instruction_replacements.sci";
     const static char instruction_replacements_FPU[] = "instruction_replacements_FPU.sci";
-#if ((OUTPUT_TYPE == OUT_ARM_LINUX) || (OUTPUT_TYPE == OUT_LLASM))
     const static char unaligned_ebp_areas[] = "unaligned_ebp_areas.sci";
     const static char unaligned_esp_areas[] = "unaligned_esp_areas.sci";
-#endif
     const static char instruction_flags[] = "instruction_flags.sci";
-#if (OUTPUT_TYPE == OUT_LLASM)
     const static char guest_address_jumps_sci[] = "guest_address_jumps.sci";
-#endif
-#endif
     FILE *f;
     int ret;
 
@@ -709,7 +697,6 @@ int SR_LoadSCI(void)
     }
 
 
-#if (OUTPUT_TYPE == OUT_LLASM)
     f = fopen(guest_address_jumps_sci, "rt");
     if (f != NULL)
     {
@@ -721,7 +708,6 @@ int SR_LoadSCI(void)
 
         if (ret) return ret;
     }
-#endif
 
     f = fopen(displaced_labels, "rt");
     if (f != NULL)
@@ -775,7 +761,6 @@ int SR_LoadSCI(void)
     }
 
 
-#if (OUTPUT_TYPE != OUT_NATIVE)
     f = fopen(external_procedures, "rt");
     if (f != NULL)
     {
@@ -828,7 +813,6 @@ int SR_LoadSCI(void)
     }
 
 
-#if ((OUTPUT_TYPE == OUT_ARM_LINUX) || (OUTPUT_TYPE == OUT_LLASM))
 
     f = fopen(unaligned_ebp_areas, "rt");
     if (f != NULL)
@@ -856,7 +840,6 @@ int SR_LoadSCI(void)
     }
 
 
-#endif
 
     f = fopen(instruction_flags, "rt");
     if (f != NULL)
@@ -869,7 +852,6 @@ int SR_LoadSCI(void)
 
         if (ret) return ret;
     }
-#endif
 
     return 0;
 }

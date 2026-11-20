@@ -30,12 +30,7 @@
 
 #undef DISPLAY_DISASSEMBLY
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 #include "udis86_dep.h"
-#else
-// from udis86
-extern const char* ud_reg_tab[];
-#endif
 
 int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
 {
@@ -193,7 +188,6 @@ extrn_data *SR_disassemble_find_proc(unsigned int Entry, uint_fast32_t address)
     return extrn;
 }
 
-#if (OUTPUT_TYPE == OUT_LLASM)
 static int SR_disassemble_change_cjump_iflags(unsigned int Entry, uint_fast32_t offset, int prev_cjump_length, enum ud_mnemonic_code mnemonic)
 {
     bound_data *iflags;
@@ -247,7 +241,6 @@ static int SR_disassemble_change_cjump_iflags(unsigned int Entry, uint_fast32_t 
 
     return 1;
 }
-#endif
 
 int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 {
@@ -259,12 +252,10 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
     char cLabel[32];
     char cResult[128];
     char cResPart[128];
-#if (OUTPUT_TYPE == OUT_LLASM)
     int prev_cjump_length, cur_cjump_length;
 
     prev_cjump_length = 0;
     cur_cjump_length = 0;
-#endif
 
     ud_set_input_buffer(&ud_obj, &(section[Entry].adr[offset]), section[Entry].size - offset);
     ud_set_pc(&ud_obj, section[Entry].start + offset);
@@ -275,7 +266,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
     {
         output = section_output_list_FindEntryEqual(Entry, offset);
 
-#if (OUTPUT_TYPE == OUT_LLASM)
         if (output == NULL)
         {
             // a jump into the middle of an already decoded instruction (overlapping
@@ -300,7 +290,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 }
             }
         }
-#endif
 
         if (output == NULL)
         {
@@ -331,10 +320,8 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             break;
         }
 
-#if (OUTPUT_TYPE == OUT_LLASM)
         prev_cjump_length = cur_cjump_length;
         cur_cjump_length = 0;
-#endif
 
 #ifdef DISPLAY_DISASSEMBLY
         printf("loc_%X: %s\n", (unsigned int)(section[Entry].start + offset), ud_insn_asm(&ud_obj));
@@ -559,15 +546,8 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
 
-            #if (OUTPUT_TYPE == OUT_LLASM)
                 // the llasm translator translates iretd itself
                 output->str = strdup(ud_insn_asm(&ud_obj));
-            #else
-                // this won't work for retf 0xfffc or higher
-                strcpy(cResult, "push dword [esp+8]\npopfd\nretn 8");
-
-                output->str = strdup(cResult);
-            #endif
 
                 finished = 1;
 
@@ -602,7 +582,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             case UD_Ijae:
             case UD_Ijg:
             case UD_Ijge:
-            #if (OUTPUT_TYPE == OUT_LLASM)
                 cur_cjump_length = decoded_length;
 
                 if (prev_cjump_length)
@@ -612,17 +591,14 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         return 3;
                     }
                 }
-            #endif
                 // fallthrough
             case UD_Ijcxz:
             case UD_Ijecxz:
             case UD_Ijrcxz:
-            #if (OUTPUT_TYPE == OUT_LLASM)
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
                 bound = section_bound_list_Insert(Entry, offset + decoded_length);
                 if (bound != NULL) bound->begin = 1;
-            #endif
 
                 if (fixup == NULL &&
                     ud_obj.operand[0].type == UD_OP_JIMM &&
@@ -809,12 +785,10 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
             case UD_Iloop:
             case UD_Iloope:
             case UD_Iloopne:
-            #if (OUTPUT_TYPE == OUT_LLASM)
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
                 bound = section_bound_list_Insert(Entry, offset + decoded_length);
                 if (bound != NULL) bound->begin = 1;
-            #endif
 
                 if (fixup == NULL &&
                     ud_obj.operand[0].type == UD_OP_JIMM &&
@@ -1067,7 +1041,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 return 3;
                 break;
 
-        #if (OUTPUT_TYPE == OUT_LLASM)
             case UD_Iseto:
             case UD_Isetno:
             case UD_Isetb:
@@ -1091,7 +1064,6 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                         return 3;
                     }
                 }
-        #endif
                 // fallthrough to default
             default:
                 // mov reg, [] - memory access with constant address

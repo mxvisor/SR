@@ -2,6 +2,8 @@
 
 A project to [statically recompile](https://en.wikipedia.org/wiki/Binary_translation "Static binary translation") DOS and Windows game executables to create Windows (x86/x64) or Linux (x86/x64/arm/arm64/riscv64) or MacOS (x64/arm64) versions of the games.
 
+This fork of the project, the recompiler of [SR-SDK](https://github.com/mxvisor/SR-SDK "SR-SDK"), keeps only the *llasm* output of *SR* and *SRW*; the x86, arm and x64 outputs are in the original project, [M-HT/SR](https://github.com/M-HT/SR "M-HT/SR").
+
 Following DOS games are supported:
 
 * [Albion](https://en.wikipedia.org/wiki/Albion_\(video_game\) "Albion")
@@ -23,12 +25,12 @@ The projects consists of following subprojects (read the readme files in subproj
 
 * **SR**
   * The static recompiler (for DOS executables) itself.
-  * It takes the original executable as an input together with information about the original executable and produces x86 / arm / llasm / x64 assembler version of the executable.
-  * The generated x86/arm/llasm/x64 assembler version of the executable is not part of the project.
+  * It takes the original executable as an input together with information about the original executable and produces llasm version of the executable.
+  * The generated llasm version of the executable is not part of the project.
 * **SRW**
   * The static recompiler (for Windows executables) itself.
-  * It takes the original executable as an input together with information about the original executable and produces x86 / llasm / x64 assembler version of the executable.
-  * The generated x86/llasm/x64 assembler version of the executable is not part of the project.
+  * It takes the original executable as an input together with information about the original executable and produces llasm version of the executable.
+  * The generated llasm version of the executable is not part of the project.
 * **llasm**
   * Program which converts *.llasm* file to [LLVM](https://llvm.org/ "LLVM") language-independent intermediate representation, which can be compiled to native code.
 * **SR-games**
@@ -54,4 +56,3 @@ Some notes:
 
 * The project supports creating 32-bit or 64-bit, Windows or Linux or MacOS versions of the games.
 * The generated versions are little-endian, not big-endian.
-* The generated arm version supports softfp and hardfp calling conventions.

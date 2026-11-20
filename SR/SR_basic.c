@@ -50,9 +50,6 @@ int SR_initial_disassembly(void)
             else
             {
                 if ( (section[Entry].type == ST_UDATA)
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-                  || (ofs >= section[Entry].size_in_file)
-#endif
                 )
                 {
                     output->type = OT_UNITIALIZED;
@@ -89,7 +86,6 @@ void SR_get_label(char *cbuf, uint_fast32_t Address)
     sprintf(cbuf, "loc_%X", (unsigned int) Address);
 }
 
-#if (OUTPUT_TYPE != OUT_ORIG && OUTPUT_TYPE != OUT_NATIVE)
 static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 {
     output_data *output;
@@ -112,7 +108,6 @@ static void SR_apply_fixup_alias_init(alias_data *item, void *data)
 
 #undef DATA
 }
-#endif
 
 static void SR_apply_fixup_data_init(fixup_data *item, void *data)
 {
@@ -152,7 +147,6 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 
 #define DATA ((Entry_FILE *) data)
 
-#if (OUTPUT_TYPE != OUT_ORIG)
     // update address in memory
     if ((item->type == FT_NORMAL) &&
         section[DATA->Entry].type == ST_CODE
@@ -166,21 +160,16 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     {
         return;
     }
-#endif
 
 
     if (item->type != FT_SEGMENT)
     {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-        extrn = NULL;
-#else
         if (item->type == FT_16BITOFS)
         {
             return;
         }
 
         extrn = section_extrn_list_FindEntryEqual(item->tsec, item->tofs);
-#endif
 
         label_value = section_label_list_FindEntryEqual(item->tsec, item->tofs);
 
@@ -219,13 +208,7 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
     }
     else
     {
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-        extrn = NULL;
-        sec = item->tsec;
-        ofs = item->tofs;
-#else
         return;
-#endif
     }
 
     // if target is not external procedure and
@@ -397,12 +380,8 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
 
                     if ( section[DATA->Entry].adr[item->sofs - 1] == 0xe8 )
                     {
-#if ((OUTPUT_TYPE == OUT_ARM_LINUX) || (OUTPUT_TYPE == OUT_LLASM))
                         // todo: arm
                         sprintf(cbuf3, "@call%s\ncall%s", cbuf2, cbuf2);
-#else
-                        sprintf(cbuf3, "call%s", cbuf2);
-#endif
 
                         output->str = strdup(cbuf3);
 
@@ -424,20 +403,13 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
         }
         else if (item->type == FT_SEGMENT || item->type == FT_16BITOFS)
         {
-#if (OUTPUT_TYPE == OUT_LLASM)
             sprintf(cbuf3, "dseg%s", cbuf2);
-#elif (OUTPUT_TYPE == OUT_ARM_LINUX)
-            sprintf(cbuf3, ".hword%s", cbuf2);
-#else
-            sprintf(cbuf3, "dw%s", cbuf2);
-#endif
 
             output->str = strdup(cbuf3);
             output->type = OT_OFFSET;
         }
         else
         {
-#if (OUTPUT_TYPE == OUT_LLASM)
             // llasm takes no expression here, only a label with an optional constant offset
             if (((sec == item->tsec) && (ofs == item->tofs)) ||
                 extrn != NULL)
@@ -448,11 +420,6 @@ static void SR_apply_fixup_data_offset(fixup_data *item, void *data)
             {
                 sprintf(cbuf3, "daddr %s%+i", cbuf, (int)((section[item->tsec].start + item->tofs) - (section[sec].start + ofs)));
             }
-#elif (OUTPUT_TYPE == OUT_ARM_LINUX)
-            sprintf(cbuf3, ".int%s", cbuf2);
-#else
-            sprintf(cbuf3, "dd%s", cbuf2);
-#endif
 
             output->str = strdup(cbuf3);
             output->type = OT_OFFSET;
@@ -468,19 +435,6 @@ int SR_apply_fixup_info(void)
     Entry_FILE EF;
     int fout_opened;
 
-#if (OUTPUT_TYPE == OUT_ORIG || OUTPUT_TYPE == OUT_NATIVE)
-    output_data *output;
-
-    output = section_output_list_FindEntryEqual(EIPObjectNum, EIP);
-    if (output != NULL)
-    {
-        output->has_label = 1;
-    }
-
-    // insert program entry point into list of entries
-    section_entry_list_Insert(EIPObjectNum, EIP);
-
-#else
     replace_data *replace;
     output_data *output;
     bound_data *bound;
@@ -501,21 +455,18 @@ int SR_apply_fixup_info(void)
         bound = section_bound_list_Insert(EIPObjectNum, EIP);
         if (bound != NULL) bound->begin = 1;
 
-#if (OUTPUT_TYPE == OUT_LLASM)
         // the entry point is exported as start_ (c_start_), unless the
         // source code information names it
         if (section_alias_list_FindEntryEqual(EIPObjectNum, EIP) == NULL)
         {
             section_alias_list_Insert(EIPObjectNum, EIP, "start_");
         }
-#endif
     }
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
         section_alias_list_ForEach(EF.Entry, &SR_apply_fixup_alias_init, (void *)(uintptr_t) EF.Entry);
     }
-#endif
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
