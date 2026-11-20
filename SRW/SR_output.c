@@ -31,6 +31,7 @@
 typedef struct _Entry_FILE_ {
     uint_fast32_t Entry;
     FILE *fout;
+    int proc_open, proc_tcall;
 } Entry_FILE;
 
 typedef struct _Entry_Proc_ {
@@ -61,9 +62,10 @@ static void SR_write_output_line(output_data *item, void *data)
 
         // a label that lies exactly at the end of a section belongs to the
         // section that follows it (e.g. a bss label at the split of .data),
-        // so it must not be emitted here as well
+        // so the Windows line does not emit it here as well; the DOS line
+        // keeps it (an LE object's end, where no section starts)
         if ( (item->ofs == 0) ||
-             ((item->has_label != 0) && (item->ofs < section[DATA->Entry].size)) )
+             ((item->has_label != 0) && (SR_PLATFORM_DOS || (item->ofs < section[DATA->Entry].size))) )
         {
             alias_data *alias;
 
@@ -243,18 +245,141 @@ static void SR_write_llasm_output_function(output_data *item, void *data)
 #undef DATA
 }
 
+// the first word of the last line of code in str (not blank, not a comment), and its length
+static int SR_llasm_last_word(const char *str, const char **word)
+{
+    const char *begin, *end, *pos;
+    int len;
+
+    end = str + strlen(str);
+    while (end != str)
+    {
+        begin = end;
+        while ((begin != str) && (begin[-1] != '\n'))
+        {
+            begin--;
+        }
+
+        pos = begin;
+        while ((pos != end) && (*pos == ' ' || *pos == '\t'))
+        {
+            pos++;
+        }
+
+        if ((pos != end) && (*pos != ';'))
+        {
+            len = 0;
+            while ((pos + len != end) && (pos[len] != ' ' && pos[len] != '\t' && pos[len] != ';'))
+            {
+                len++;
+            }
+
+            *word = pos;
+            return len;
+        }
+
+        end = (begin != str) ? begin - 1 : str;
+    }
+
+    *word = str;
+    return 0;
+}
+
+// the first word of the line at str, 0 if it is blank or a comment
+static int SR_llasm_line_word(const char *str, const char **word)
+{
+    int len;
+
+    while (*str == ' ' || *str == '\t')
+    {
+        str++;
+    }
+
+    len = 0;
+    while ((str[len] != 0) && (str[len] != '\n') && (str[len] != ' ') && (str[len] != '\t') && (str[len] != ';'))
+    {
+        len++;
+    }
+
+    *word = str;
+    return len;
+}
+
+// whether a proc is open after the lines of str: they can open and close procs themselves
+// (a replaced instruction's code); *code tells whether str has any code, *starts_proc
+// whether its first line of code opens a proc
+static int SR_llasm_scan_procs(const char *str, int proc_open, int *code, int *starts_proc)
+{
+    const char *word;
+    int len;
+
+    *code = 0;
+    *starts_proc = 0;
+
+    while (*str != 0)
+    {
+        len = SR_llasm_line_word(str, &word);
+        if (len != 0)
+        {
+            if ((len == 4) && (strncmp(word, "proc", 4) == 0))
+            {
+                if (!*code) *starts_proc = 1;
+                proc_open = 1;
+            }
+            else if ((len == 4) && (strncmp(word, "endp", 4) == 0))
+            {
+                proc_open = 0;
+            }
+            *code = 1;
+        }
+
+        while ((*str != 0) && (*str != '\n'))
+        {
+            str++;
+        }
+        if (*str == '\n')
+        {
+            str++;
+        }
+    }
+
+    return proc_open;
+}
+
 static void SR_write_llasm_output_line(output_data *item, void *data)
 {
     char cbuf[16];
+    const char *word;
+    int len, code, starts_proc;
 
 #define DATA ((Entry_FILE *) data)
 
     if (item->type == OT_INSTRUCTION)
     {
-        if (item->has_label != 0)
+        SR_llasm_scan_procs(item->str, 0, &code, &starts_proc);
+
+        // a label starts a proc; so does code no translation reached (a
+        // replaced instruction that no jump leads to), unless it is only a
+        // comment or opens a proc itself
+        if ((item->has_label != 0) || (!DATA->proc_open && code && !starts_proc))
         {
             alias_data *alias;
             export_data *export;
+
+            SR_get_label(cbuf, section[DATA->Entry].start + item->ofs);
+
+            // the translator closes a proc only before the labels it knows about:
+            // a label made by a fixup during translation, or one after a replaced
+            // instruction (the llasm translator skips replacements), leaves it open
+            if (DATA->proc_open)
+            {
+                if (!DATA->proc_tcall)
+                {
+                    fprintf(DATA->fout, "tcall %s\n", cbuf);
+                }
+
+                fprintf(DATA->fout, "endp\n\n");
+            }
 
             alias = section_alias_list_FindEntryEqual(DATA->Entry, item->ofs);
             if (alias != NULL)
@@ -270,14 +395,20 @@ static void SR_write_llasm_output_line(output_data *item, void *data)
                 }
                 else
                 {
-                    SR_get_label(cbuf, section[DATA->Entry].start + item->ofs);
-
                     fprintf(DATA->fout, "proc %s\n", cbuf);
                 }
             }
+
+            DATA->proc_open = 1;
         }
 
         fprintf(DATA->fout, "%s\n", item->str);
+
+        // the code's own proc and endp lines decide whether a proc is still open
+        DATA->proc_open = SR_llasm_scan_procs(item->str, DATA->proc_open, &code, &starts_proc);
+
+        len = SR_llasm_last_word(item->str, &word);
+        DATA->proc_tcall = (len == 5) && (strncmp(word, "tcall", 5) == 0);
     }
 
 #undef DATA
@@ -303,7 +434,11 @@ int SR_write_output(const char *fname)
     fprintf(EF.fout, "%s\n", "include macros.llinc");
 
 
-    fprintf(EF.fout, "\n");
+    // a blank line before the imports of a PE (an LE has no imports, and the DOS line never had it)
+    if (!SR_PLATFORM_DOS)
+    {
+        fprintf(EF.fout, "\n");
+    }
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
         section_fixup_list_ForEach(EF.Entry, &SR_write_mark_data_imports, (void *)(uintptr_t) EF.Entry);
@@ -324,8 +459,10 @@ int SR_write_output(const char *fname)
 
                     if (!has_data) continue;
                 }
-                fprintf(EF.fout, "\ndatasegment %s constant\n",
-                        (section[EF.Entry].name[0] != '\0') ? section[EF.Entry].name : "unnamed_code");
+                // code_writable (SR.cfg): the program stores into data in its code sections (DOS4GW's flat DS allows it)
+                fprintf(EF.fout, "\ndatasegment %s%s\n",
+                        (section[EF.Entry].name[0] != '\0') ? section[EF.Entry].name : "unnamed_code",
+                        (code_writable)?"":" constant");
                 break;
             case ST_DATA:
             case ST_STACK:
@@ -346,7 +483,8 @@ int SR_write_output(const char *fname)
                 break;
         }
 
-        if (EF.Entry == 0)
+        // the image base of a PE, for the FT_IMAGEBASE fixups (an LE has none)
+        if ((EF.Entry == 0) && !SR_PLATFORM_DOS)
         {
             fprintf(EF.fout, "dlabel imagebase1000\n");
         }
@@ -449,6 +587,30 @@ int SR_write_output(const char *fname)
         }
     }
 
+    if (int_stub_used)
+    {
+        /* int_stub_table (SR.cfg): the stub `int N / ret` whose address the program
+         * took last (SR_full_llasm_instr.c, lea): N = its distance from the
+         * table / 3 (times the inverse of 3 modulo 2^32, exact for a multiple
+         * of 3); the interrupt, then the stub's ret */
+        char cbuf[32];
+
+        SR_get_label(cbuf, section[int_stub_section].start + int_stub_offset);
+        fprintf(EF.fout, "datasegment sr_int_stub_data\n");
+        fprintf(EF.fout, "dlabel sr_int_stub_address\n");
+        fprintf(EF.fout, "db 0\ndb 0\ndb 0\ndb 0\n");
+        fprintf(EF.fout, "endd\n\n");
+        fprintf(EF.fout, "proc sr_int_stub\n");
+        fprintf(EF.fout, "load tmp1, sr_int_stub_address, 4\n");
+        fprintf(EF.fout, "mov tmp2, %s\n", cbuf);
+        fprintf(EF.fout, "sub tmp2, tmp1, tmp2\n");
+        fprintf(EF.fout, "mul tmp2, tmp2, 0xaaaaaaab\n");
+        fprintf(EF.fout, "call x86_int $, tmp2\n");
+        fprintf(EF.fout, "POP tmp1\n");
+        fprintf(EF.fout, "tcall tmp1\n");
+        fprintf(EF.fout, "endp\n\n");
+    }
+
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
     {
         if (section[EF.Entry].type == ST_CODE)
@@ -466,7 +628,15 @@ int SR_write_output(const char *fname)
 
             if ( EF.fout == NULL ) return -3;
 
+            EF.proc_open = 0;
+            EF.proc_tcall = 0;
+
             section_output_list_ForEach(EF.Entry, &SR_write_llasm_output_line, (void *) &EF);
+
+            if (EF.proc_open)
+            {
+                fprintf(stderr, "Warning: proc open at the end of section - %i\n", (int)EF.Entry);
+            }
 
             fclose(EF.fout);
 

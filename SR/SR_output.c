@@ -23,6 +23,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "SR_defs.h"
 #include "SR_vars.h"
@@ -33,6 +34,11 @@ typedef struct _Entry_FILE_ {
     int proc_open, proc_tcall;
 } Entry_FILE;
 
+typedef struct _Entry_Proc_ {
+    uint_fast32_t Entry;
+    const char *ProcName;
+    int is_used;
+} Entry_Proc;
 
 
 
@@ -54,7 +60,12 @@ static void SR_write_output_line(output_data *item, void *data)
             fprintf(DATA->fout, "dalign %i\n", item->align);
         }
 
-        if ( (item->ofs == 0) || (item->has_label != 0) )
+        // a label that lies exactly at the end of a section belongs to the
+        // section that follows it (e.g. a bss label at the split of .data),
+        // so the Windows line does not emit it here as well; the DOS line
+        // keeps it (an LE object's end, where no section starts)
+        if ( (item->ofs == 0) ||
+             ((item->has_label != 0) && (SR_PLATFORM_DOS || (item->ofs < section[DATA->Entry].size))) )
         {
             alias_data *alias;
 
@@ -65,10 +76,27 @@ static void SR_write_output_line(output_data *item, void *data)
                 fprintf(DATA->fout, "dlabel %s global\n", alias->proc);
                 fprintf(DATA->fout, "dlabel _%s global\n", alias->proc);
             }
+            else
+            {
+                export_data *export;
+
+                export = section_export_list_FindEntryEqual1(DATA->Entry, item->ofs);
+                while ((export != NULL) && (export->name[0] != 0))
+                {
+                    fprintf(DATA->fout, "dlabel %s global\n", (export->internal != NULL)?export->internal:export->name);
+                    fprintf(DATA->fout, "dlabel _%s global\n", (export->internal != NULL)?export->internal:export->name);
+                    export = export->next;
+                };
+            }
+
             SR_get_label(cbuf, section[DATA->Entry].start + item->ofs);
             if ((alias == NULL) || strcmp(cbuf, alias->proc))
             {
                 fprintf(DATA->fout, "dlabel %s\n", cbuf);
+            }
+            if (add_tracing_to_code && item->type == OT_INSTRUCTION)
+            {
+                fprintf(DATA->fout, "TRACE_LABEL 0x%x\n", (unsigned int)(section[DATA->Entry].start + item->ofs));
             }
         }
 
@@ -93,6 +121,70 @@ static void SR_write_output_line(output_data *item, void *data)
 }
 
 
+static void SR_write_mark_data_imports(fixup_data *item, void *data)
+{
+    extrn_data *extrn;
+    output_data *output;
+
+    if (item->type == FT_SEGMENT || item->type == FT_IMAGEBASE || item->type == FT_16BITOFS) return;
+
+    extrn = section_extrn_list_FindEntryEqual(item->tsec, item->tofs);
+    if (extrn == NULL) return;
+
+    // an address of an import kept as data (a pointer in a table) is output
+    // as the import's name, which then has to be declared; an instruction
+    // marks the imports it uses when it is disassembled
+    output = section_output_list_FindEntryEqual((uintptr_t) data, item->sofs);
+    if ((output != NULL) && (output->type == OT_OFFSET) && (output->str != NULL))
+    {
+        extrn->is_used = 1;
+    }
+}
+
+void SR_write_import_is_used(extrn_data *extrn, void *data)
+{
+#define DATA ((Entry_Proc *) data)
+
+    if (DATA->is_used) return;
+
+    if (!extrn->is_used) return;
+    if (extrn->altaction != NULL) return;
+
+    if (strcmp(extrn->proc, DATA->ProcName) == 0)
+    {
+        DATA->is_used = 1;
+    }
+
+#undef DATA
+}
+
+static void SR_write_output_import(import_data *item, void *data)
+{
+#define DATA ((Entry_FILE *) data)
+
+    // is import used ?
+
+    Entry_Proc EP;
+
+    EP.ProcName = item->ProcName;
+    EP.is_used = 0;
+    for (EP.Entry = 0; EP.Entry < num_sections; EP.Entry++)
+    {
+        section_extrn_list_ForEach(EP.Entry, &SR_write_import_is_used, (void *)&EP);
+
+        if (EP.is_used) break;
+    }
+
+    if (!EP.is_used) return;
+
+
+    fprintf(DATA->fout, "proc %s external\n", item->ProcName);
+
+#undef DATA
+}
+
+
+
 static void SR_write_llasm_output_hasdata(output_data *item, void *data)
 {
 #define HAS_DATA (*((uint_fast32_t *) data))
@@ -108,7 +200,7 @@ static void SR_write_llasm_output_hasdata(output_data *item, void *data)
 
 static void SR_write_llasm_output_function(output_data *item, void *data)
 {
-    char cbuf[16];
+    char cbuf[16], *export_name;
 
 #define DATA ((Entry_FILE *) data)
 
@@ -117,6 +209,7 @@ static void SR_write_llasm_output_function(output_data *item, void *data)
         if (item->has_label != 0)
         {
             alias_data *alias;
+            export_data *export;
 
             SR_get_label(cbuf, section[DATA->Entry].start + item->ofs);
 
@@ -125,6 +218,26 @@ static void SR_write_llasm_output_function(output_data *item, void *data)
             if (alias != NULL)
             {
                 fprintf(DATA->fout, "define %s %s\n", cbuf, alias->proc);
+            }
+            else
+            {
+                export = section_export_list_FindEntryEqual1(DATA->Entry, item->ofs);
+
+                if ((export != NULL) && (export->name[0] != 0))
+                {
+                    export_name = (export->internal != NULL)?export->internal:export->name;
+
+                    fprintf(DATA->fout, "define %s %s\n", cbuf, export_name);
+
+                    export = export->next;
+                    while ((export != NULL) && (export->name[0] != 0))
+                    {
+                        fprintf(DATA->fout, "define %s %s\n", (export->internal != NULL)?export->internal:export->name, export_name);
+                        fprintf(DATA->fout, "define c_%s c_%s\n", (export->internal != NULL)?export->internal:export->name, export_name);
+
+                        export = export->next;
+                    };
+                }
             }
         }
     }
@@ -251,6 +364,7 @@ static void SR_write_llasm_output_line(output_data *item, void *data)
         if ((item->has_label != 0) || (!DATA->proc_open && code && !starts_proc))
         {
             alias_data *alias;
+            export_data *export;
 
             SR_get_label(cbuf, section[DATA->Entry].start + item->ofs);
 
@@ -268,14 +382,21 @@ static void SR_write_llasm_output_line(output_data *item, void *data)
             }
 
             alias = section_alias_list_FindEntryEqual(DATA->Entry, item->ofs);
-
             if (alias != NULL)
             {
                 fprintf(DATA->fout, "proc %s global c_%s\n", alias->proc, alias->proc);
             }
             else
             {
-                fprintf(DATA->fout, "proc %s\n", cbuf);
+                export = section_export_list_FindEntryEqual1(DATA->Entry, item->ofs);
+                if ((export != NULL) && (export->name[0] != 0))
+                {
+                    fprintf(DATA->fout, "proc %s global c_%s\n", (export->internal != NULL)?export->internal:export->name, (export->internal != NULL)?export->internal:export->name);
+                }
+                else
+                {
+                    fprintf(DATA->fout, "proc %s\n", cbuf);
+                }
             }
 
             DATA->proc_open = 1;
@@ -299,6 +420,8 @@ int SR_write_output(const char *fname)
     Entry_FILE EF;
     int first_data, first_code;
 
+
+
     EF.fout = fopen(fname, "wt");
 
     if ( EF.fout == NULL ) return -1;
@@ -311,7 +434,16 @@ int SR_write_output(const char *fname)
     fprintf(EF.fout, "%s\n", "include macros.llinc");
 
 
-
+    // a blank line before the imports of a PE (an LE has no imports, and the DOS line never had it)
+    if (!SR_PLATFORM_DOS)
+    {
+        fprintf(EF.fout, "\n");
+    }
+    for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
+    {
+        section_fixup_list_ForEach(EF.Entry, &SR_write_mark_data_imports, (void *)(uintptr_t) EF.Entry);
+    }
+    import_list_ForEach(&SR_write_output_import, (void *) &EF);
 
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)
@@ -328,20 +460,65 @@ int SR_write_output(const char *fname)
                     if (!has_data) continue;
                 }
                 // code_writable (SR.cfg): the program stores into data in its code sections (DOS4GW's flat DS allows it)
-                fprintf(EF.fout, "\ndatasegment %s%s\n", section[EF.Entry].name, (code_writable)?"":" constant");
+                fprintf(EF.fout, "\ndatasegment %s%s\n",
+                        (section[EF.Entry].name[0] != '\0') ? section[EF.Entry].name : "unnamed_code",
+                        (code_writable)?"":" constant");
                 break;
             case ST_DATA:
             case ST_STACK:
-                fprintf(EF.fout, "\ndatasegment %s\n", section[EF.Entry].name);
+                // some PEs have an unnamed section (e.g. stack); llasm needs a name
+                fprintf(EF.fout, "\ndatasegment %s\n",
+                        (section[EF.Entry].name[0] != '\0') ? section[EF.Entry].name :
+                        ((section[EF.Entry].type == ST_STACK) ? "STACK" : "unnamed_data"));
                 break;
             case ST_UDATA:
-                fprintf(EF.fout, "\ndatasegment %s uninitialized\n", section[EF.Entry].name);
+                fprintf(EF.fout, "\ndatasegment %s uninitialized\n",
+                        (section[EF.Entry].name[0] != '\0') ? section[EF.Entry].name : "unnamed_bss");
+                break;
+            case ST_RDATA:
+                fprintf(EF.fout, "\ndatasegment %s constant\n",
+                        (section[EF.Entry].name[0] != '\0') ? section[EF.Entry].name : "unnamed_rdata");
                 break;
             default:
                 break;
         }
 
+        // the image base of a PE, for the FT_IMAGEBASE fixups (an LE has none)
+        if ((EF.Entry == 0) && !SR_PLATFORM_DOS)
+        {
+            fprintf(EF.fout, "dlabel imagebase1000\n");
+        }
 
+
+        if (section[EF.Entry].type == ST_RSRC)
+        {
+            FILE *fres;
+            char *resname, *dotptr;
+
+            resname = (char *) malloc(strlen(fname) + 9);
+
+            strcpy(resname, fname);
+
+            dotptr = strrchr(resname, '.');
+            if (dotptr != NULL) *dotptr = 0;
+            strcat(resname, ".resdump");
+
+            fres = fopen((char *) &(resname[0]), "wb");
+
+            if ( fres == NULL ) return -1;
+
+            fwrite(section[EF.Entry].adr, 1, section[EF.Entry].size, fres);
+
+            fclose(fres);
+
+            free(resname);
+        }
+        else if ((section[EF.Entry].type == ST_CODE) ||
+                 (section[EF.Entry].type == ST_DATA) ||
+                 (section[EF.Entry].type == ST_STACK) ||
+                 (section[EF.Entry].type == ST_UDATA) ||
+                 (section[EF.Entry].type == ST_RDATA)
+                )
         {
             FILE *fmain;
             char incname[20];
@@ -368,7 +545,6 @@ int SR_write_output(const char *fname)
             first_data = 0;
 
             //fprintf(EF.fout, "%s\n", ".ifdef DEBUG");
-
 
             //fprintf(EF.fout, "%s\n", ".endif");
         }
