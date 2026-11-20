@@ -5805,7 +5805,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             {
                 /* all flags modified */
 
-                OUTPUT_STRING("POPFD\n");
+                /* exact_push16 (SR.cfg): a popfw (66 9d) takes two bytes off
+                 * the stack, as a 16-bit pop does */
+                if (exact_push16 && ud_obj.opr_mode == 16)
+                {
+                    OUTPUT_STRING("POPFW\n");
+                }
+                else
+                {
+                    OUTPUT_STRING("POPFD\n");
+                }
             }
             break;
         case UD_Ipush:
@@ -5932,7 +5941,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ipushfw:
             {
                 /* no flags affected */
-                OUTPUT_STRING("PUSHFD\n");
+
+                /* exact_push16 (SR.cfg): a pushfw (66 9c) puts two bytes on
+                 * the stack, as a 16-bit push does */
+                if (exact_push16 && ud_obj.opr_mode == 16)
+                {
+                    OUTPUT_STRING("PUSHFW\n");
+                }
+                else
+                {
+                    OUTPUT_STRING("PUSHFD\n");
+                }
             }
             break;
         case UD_Ircl:
