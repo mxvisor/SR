@@ -2576,6 +2576,18 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                                     flags_write = flags_to_write;
                                 }
                             }
+                            else
+                            {
+                                // an address: MSVC's "setcc al; dec eax; and eax, offset" is 0 or the address
+                                SR_get_fixup_label(cAddress, fixup[1], extrn[1]);
+
+                                OUTPUT_PARAMSTRING("mov tmp1, %s\n", cAddress);
+
+                                if (SR_llasm_helper_and_32(ud_obj.mnemonic, X86322LLREG(ud_obj.operand[0].base), X86322LLREG(ud_obj.operand[0].base), LR_TMP1, 0))
+                                {
+                                    flags_write = flags_to_write;
+                                }
+                            }
                         }
                     }
                     else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
@@ -7735,6 +7747,29 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (ud_obj.operand[1].type == UD_OP_REG)
                         {
+                            if (flags_to_write)
+                            {
+                                fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                            }
+
+                            OUTPUT_STRING("and tmp2, ecx, 0x07\n");
+                            OUTPUT_PARAMSTRING("and tmp1, %s, 0xff\n", X862LLSTR(ud_obj.operand[0].base));
+                            OUTPUT_STRING("sub tmp4, 8, tmp2\n");
+                            OUTPUT_STRING("and tmp4, tmp4, 0x07\n");
+
+                            if (ud_obj.mnemonic == UD_Irol)
+                            {
+                                OUTPUT_STRING("shl tmp3, tmp1, tmp2\n");
+                                OUTPUT_STRING("lshr tmp5, tmp1, tmp4\n");
+                            }
+                            else
+                            {
+                                OUTPUT_STRING("lshr tmp3, tmp1, tmp2\n");
+                                OUTPUT_STRING("shl tmp5, tmp1, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+                            OUTPUT_PARAMSTRING("ins8ll %s, %s, tmp3\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                         }
                         else if (ud_obj.operand[1].type == UD_OP_IMM || ud_obj.operand[1].type == UD_OP_CONST)
                         {
@@ -7763,6 +7798,30 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (ud_obj.operand[1].type == UD_OP_REG)
                         {
+                            if (flags_to_write)
+                            {
+                                fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                            }
+
+                            OUTPUT_STRING("and tmp2, ecx, 0x07\n");
+                            OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[0].base));
+                            OUTPUT_STRING("and tmp1, tmp1, 0xff\n");
+                            OUTPUT_STRING("sub tmp4, 8, tmp2\n");
+                            OUTPUT_STRING("and tmp4, tmp4, 0x07\n");
+
+                            if (ud_obj.mnemonic == UD_Irol)
+                            {
+                                OUTPUT_STRING("shl tmp3, tmp1, tmp2\n");
+                                OUTPUT_STRING("lshr tmp5, tmp1, tmp4\n");
+                            }
+                            else
+                            {
+                                OUTPUT_STRING("lshr tmp3, tmp1, tmp2\n");
+                                OUTPUT_STRING("shl tmp5, tmp1, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+                            OUTPUT_PARAMSTRING("ins8hl %s, %s, tmp3\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
                         }
                         else if (ud_obj.operand[1].type == UD_OP_IMM || ud_obj.operand[1].type == UD_OP_CONST)
                         {

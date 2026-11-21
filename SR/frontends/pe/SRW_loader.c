@@ -1093,14 +1093,16 @@ int SRW_LoadFile(const char *fname)
 
         ImportNum = 0;
 
-        while (Directory->ImportLookupTable != 0)
+        // a Borland linker leaves the lookup table out: the names are then in the
+        // address table, as the loader of Windows finds them
+        while ((Directory->ImportLookupTable != 0) || (Directory->ImportAddressTable != 0))
         {
             SR_get_section_reladr(Header->OptionalHeader.ImageBase + Directory->Name, &Entry, &RelAdr);
             DllName = (const char *) &(section[Entry].adr[RelAdr]);
 
             fprintf(stderr, "\t\tImported DLL: %s\n", DllName);
 
-            SR_get_section_reladr(Header->OptionalHeader.ImageBase + Directory->ImportLookupTable, &Entry, &RelAdr);
+            SR_get_section_reladr(Header->OptionalHeader.ImageBase + ((Directory->ImportLookupTable != 0) ? Directory->ImportLookupTable : Directory->ImportAddressTable), &Entry, &RelAdr);
             LookupTable	= (uint32_t *) &(section[Entry].adr[RelAdr]);
 
             SR_get_section_reladr(Header->OptionalHeader.ImageBase + Directory->ImportAddressTable, &ImportObject, &ImportAddress);
@@ -1171,6 +1173,22 @@ int SRW_LoadFile(const char *fname)
                             case 111: ProcName = "ws2_32.WSAGetLastError"; break;
                             case 115: ProcName = "ws2_32.WSAStartup"; break;
                             case 116: ProcName = "ws2_32.WSACleanup"; break;
+                        }
+                    }
+
+                    if (strcasecmp(DllName, "smackw32.dll") == 0)
+                    {
+                        // RAD's Smacker 3.0g; the names are the DLL's own exports
+                        switch(*LookupTable & 0xffff)
+                        {
+                            case 14: ProcName = "_SmackOpen@12"; break;
+                            case 18: ProcName = "_SmackClose@4"; break;
+                            case 19: ProcName = "_SmackDoFrame@4"; break;
+                            case 21: ProcName = "_SmackNextFrame@4"; break;
+                            case 23: ProcName = "_SmackToBuffer@28"; break;
+                            case 28: ProcName = "_SmackToBufferRect@8"; break;
+                            case 32: ProcName = "_SmackWait@4"; break;
+                            case 33: ProcName = "_SmackSoundUseMSS@4"; break;
                         }
                     }
 
