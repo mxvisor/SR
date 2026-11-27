@@ -1159,6 +1159,13 @@ int SR_full_disassembly(void)
         if (finished && real_mode && SR_real_mode_far_pointer_entries() != 0) finished = 0;
         // then the procedures no pointer names
         if (finished && real_mode && SR_real_mode_prologue_entries() != 0) finished = 0;
+        // the code addresses a guest address jump moves code pointers to (guest_address_jumps.sci)
+        if (finished && !real_mode)
+        {
+            ret = SR_guest_address_offset_entries();
+            if (ret < 0) return 1;
+            if (ret != 0) finished = 0;
+        }
     }
     if (real_mode && getenv("SR_REAL16_TRACE") != NULL)
     {

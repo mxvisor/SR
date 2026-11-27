@@ -717,6 +717,109 @@ int SR_is_guest_address_base(uint32_t address)
     return 0;
 }
 
+// a target: an entry point with a label (once)
+static int SR_add_guest_address_target(uint32_t address)
+{
+    uint_fast32_t SecNum, RelAdr;
+
+    if (SR_is_guest_address_target(address)) return 0;
+
+    if (guest_address_targets_count == guest_address_targets_alloc)
+    {
+        uint32_t *list;
+
+        guest_address_targets_alloc = guest_address_targets_alloc ? guest_address_targets_alloc * 2 : 64;
+        list = (uint32_t *)realloc(guest_address_targets, guest_address_targets_alloc * sizeof(uint32_t));
+        if (list == NULL) return 1;
+        guest_address_targets = list;
+    }
+    guest_address_targets[guest_address_targets_count++] = address;
+
+    if (SR_get_section_reladr(address, &SecNum, &RelAdr))
+    {
+        SR_disassemble_add_address((unsigned int)SecNum, (uint32_t)(section[SecNum].start + RelAdr));
+    }
+    return 0;
+}
+
+// The offset a guest address jump adds to a code pointer: the instruction there is
+// "add reg32, imm" (83 /0 ib, 81 /0 id, 05 id), decoded as code; 0 for any other.
+static int32_t SR_guest_address_add_offset(uint32_t address)
+{
+    uint_fast32_t SecNum, RelAdr;
+    output_data *output;
+    const uint8_t *p;
+
+    if (!SR_get_section_reladr(address, &SecNum, &RelAdr)) return 0;
+    if (section[SecNum].type != ST_CODE) return 0;
+    output = section_output_list_FindEntryEqual(SecNum, RelAdr);
+    if ((output == NULL) || (output->type != OT_INSTRUCTION)) return 0;
+
+    // an imm32 with a fixup is an address, not an offset ("add eax, table": a base)
+    if ((output->len >= 4) && (section_fixup_list_FindEntryEqual(SecNum, RelAdr + output->len - 3) != NULL)) return 0;
+
+    p = section[SecNum].adr + RelAdr;
+    if ((output->len == 2) && (p[0] == 0x83) && ((p[1] & 0xf8) == 0xc0)) return (int8_t)p[2];
+    if ((output->len == 4) && (p[0] == 0x05)) return (int32_t)(p[1] | (p[2] << 8) | (p[3] << 16) | ((uint32_t)p[4] << 24));
+    if ((output->len == 5) && (p[0] == 0x81) && ((p[1] & 0xf8) == 0xc0)) return (int32_t)(p[2] | (p[3] << 8) | (p[4] << 16) | ((uint32_t)p[5] << 24));
+    return 0;
+}
+
+typedef struct {
+    int32_t offset;
+    int count;
+    int error;
+} guest_offset_entries_data;
+
+static void SR_guest_offset_entry(fixup_data *fixup, void *data)
+{
+    guest_offset_entries_data *d = (guest_offset_entries_data *)data;
+    output_data *output;
+    int_fast32_t target;
+
+    if (fixup->type != FT_NORMAL) return;
+    if (section[fixup->tsec].type != ST_CODE) return;
+    if (fixup->tofs < 0) return;
+
+    output = section_output_list_FindEntryEqual(fixup->tsec, fixup->tofs);
+    if ((output == NULL) || (output->type != OT_INSTRUCTION)) return;
+
+    target = fixup->tofs + d->offset;
+    if ((target < 0) || ((uint_fast32_t)target >= section[fixup->tsec].size)) return;
+    output = section_output_list_FindEntryEqual(fixup->tsec, target);
+    if ((output == NULL) || (output->type != OT_INSTRUCTION)) return;
+
+    if (SR_is_guest_address_target((uint32_t)(section[fixup->tsec].start + target))) return;
+    if (SR_add_guest_address_target((uint32_t)(section[fixup->tsec].start + target))) d->error = 1;
+    else d->count++;
+}
+
+// A guest address jump "add reg32, imm" moves a code pointer of the program into its procedure
+// (a task starts at the handler + 0xf): every code address a fixup names, plus imm, is a target
+// where an instruction of the code decoded so far begins (a code pointer is only a fixup, and the
+// address it is moved to has none).  Returns the number of new targets, -1 on an error.
+int SR_guest_address_offset_entries(void)
+{
+    guest_offset_entries_data d;
+    size_t jump;
+    unsigned int index;
+
+    d.count = 0;
+    d.error = 0;
+    for (jump = 0; jump < guest_address_jumps_count; jump++)
+    {
+        d.offset = SR_guest_address_add_offset(guest_address_jumps[jump]);
+        if (d.offset == 0) continue;
+
+        for (index = 0; index < num_sections; index++)
+        {
+            section_fixup_list_ForEach(index, &SR_guest_offset_entry, &d);
+        }
+    }
+
+    return d.error ? -1 : d.count;
+}
+
 static int SR_LoadSCI_guest_address_jumps(FILE *file)
 {
     char buf[8192];
@@ -744,25 +847,9 @@ static int SR_LoadSCI_guest_address_jumps(FILE *file)
 
         if (strncmp(buf, "target ", 7) == 0)
         {
-            uint_fast32_t SecNum, RelAdr;
-
             if (sscanf(buf + 7, "loc_%X", &address) != 1) continue;
 
-            if (guest_address_targets_count == guest_address_targets_alloc)
-            {
-                uint32_t *list;
-
-                guest_address_targets_alloc = guest_address_targets_alloc ? guest_address_targets_alloc * 2 : 64;
-                list = (uint32_t *)realloc(guest_address_targets, guest_address_targets_alloc * sizeof(uint32_t));
-                if (list == NULL) return 1;
-                guest_address_targets = list;
-            }
-            guest_address_targets[guest_address_targets_count++] = address;
-
-            if (SR_get_section_reladr(address, &SecNum, &RelAdr))
-            {
-                SR_disassemble_add_address((unsigned int)SecNum, (uint32_t)(section[SecNum].start + RelAdr));
-            }
+            if (SR_add_guest_address_target(address)) return 1;
             continue;
         }
 
