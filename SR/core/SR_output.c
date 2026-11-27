@@ -423,6 +423,48 @@ static void SR_write_llasm_output_line(output_data *item, void *data)
 }
 
 
+// a real-mode input: the procedure of every label of the code by its linear
+// address, for x86_dispatch16 of the runtime (core/SR_full_llasm_real16.inc):
+// a dword of the address and the procedure's address, by address, ended by
+// an address of 0xffffffff; in seg_real16_targets.llinc (a seg*.llinc, which the
+// SDK's build takes as SR's output)
+static void SR_write_real16_target(output_data *item, void *data)
+{
+    Entry_FILE *EF = (Entry_FILE *) data;
+    uint_fast32_t address;
+    char cLabel[32];
+
+    if (!item->has_label || item->type != OT_INSTRUCTION) return;
+
+    address = section[EF->Entry].start + item->ofs;
+    SR_get_label(cLabel, address);
+    fprintf(EF->fout, "db %u\ndb %u\ndb %u\ndb %u\ndaddr %s\n", (unsigned int)(address & 0xff), (unsigned int)((address >> 8) & 0xff),
+            (unsigned int)((address >> 16) & 0xff), (unsigned int)((address >> 24) & 0xff), cLabel);
+}
+
+static int SR_write_real16_targets(Entry_FILE *EF)
+{
+    FILE *fmain = EF->fout;
+
+    fprintf(fmain, "\ndatasegment real16_table constant\n");
+    fprintf(fmain, "dlabel real16_targets global\n");
+    fprintf(fmain, "include seg_real16_targets.llinc\n");
+    fprintf(fmain, "db 255 dup 4\ndb 0 dup 4\n");
+    fprintf(fmain, "endd\n");
+
+    EF->fout = fopen("seg_real16_targets.llinc", "wt");
+    if (EF->fout == NULL) return -1;
+    // 0000:0000, the way back to the host
+    fprintf(EF->fout, "db 0 dup 4\ndaddr real16_host_return\n");
+    for (EF->Entry = 0; EF->Entry < num_sections; EF->Entry++)
+    {
+        if (section[EF->Entry].type == ST_CODE) section_output_list_ForEach(EF->Entry, &SR_write_real16_target, (void *) EF);
+    }
+    fclose(EF->fout);
+    EF->fout = fmain;
+    return 0;
+}
+
 int SR_write_output(const char *fname)
 {
     Entry_FILE EF;
@@ -617,6 +659,16 @@ int SR_write_output(const char *fname)
         fprintf(EF.fout, "POP tmp1\n");
         fprintf(EF.fout, "tcall tmp1\n");
         fprintf(EF.fout, "endp\n\n");
+    }
+
+    if (real_mode)
+    {
+        if (SR_write_real16_targets(&EF)) return -4;
+
+        // the procedure of 0000:0000: it returns, which ends the chain of tail
+        // calls in the native caller of the translated code (the runtime runs
+        // the program's code with its return address 0000:0000)
+        fprintf(EF.fout, "\nproc real16_host_return\nmov tmp0, 0\nendp\n\n");
     }
 
     for (EF.Entry = 0; EF.Entry < num_sections; EF.Entry++)

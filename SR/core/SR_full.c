@@ -726,7 +726,7 @@ static void handler_collect_insn(output_data *output, void *data)
     insn->reg = insn->pushreg = insn->ah = insn->stack_arg = insn->intno = -1;
 
     ud_init(&u);
-    ud_set_mode(&u, 32);
+    ud_set_mode(&u, SR_UD_MODE);
     ud_set_input_buffer(&u, &(section[Entry].adr[output->ofs]), section[Entry].size - output->ofs);
     ud_set_pc(&u, section[Entry].start + output->ofs);
     if (ud_disassemble(&u) == 0) { collect->count--; return; }
@@ -961,7 +961,7 @@ static void SR_check_code_fixup_as_memory(output_data *output, void *data)
     if (fixup == NULL || fixup->sofs >= output->ofs + output->len) return;
 
     ud_init(&u);
-    ud_set_mode(&u, 32);
+    ud_set_mode(&u, SR_UD_MODE);
     ud_set_input_buffer(&u, &(section[Entry].adr[output->ofs]), section[Entry].size - output->ofs);
     ud_set_pc(&u, section[Entry].start + output->ofs);
     if (ud_disassemble(&u) == 0 || u.mnemonic == UD_Ilea) return;
@@ -1149,11 +1149,23 @@ int SR_full_disassembly(void)
                 offset = (uint_fast32_t)entry_index;
                 section_entry_list_Delete(index, entry_index);
 
-                ret = SR_disassemble_offset_win32(index, offset);
+                ret = real_mode ? SR_disassemble_offset_real16(index, offset) : SR_disassemble_offset_win32(index, offset);
 
                 if (ret) return ret;
             }
         }
+
+        // a real-mode input: the far pointers of its data to the code found so far
+        if (finished && real_mode && SR_real_mode_far_pointer_entries() != 0) finished = 0;
+        // then the procedures no pointer names
+        if (finished && real_mode && SR_real_mode_prologue_entries() != 0) finished = 0;
+    }
+    if (real_mode && getenv("SR_REAL16_TRACE") != NULL)
+    {
+        uint_fast32_t seg;
+        fprintf(stderr, "real16: code segments:");
+        for (seg = 0; seg < 0x10000; seg++) if (SR_real_mode_cs(seg << 4) == seg) fprintf(stderr, " %04X", (unsigned int)seg);
+        fprintf(stderr, "\n");
     }
 
     if (list_handlers)
@@ -1171,6 +1183,12 @@ int SR_full_disassembly(void)
     if (self_modifying_code)
     {
         SR_smc_collect();
+    }
+    // 16-bit code: the program's writes into its code through [cs:disp] (always: they are
+    // unambiguous, unlike the fixups self_modifying_code goes by)
+    if (real_mode)
+    {
+        SR_real16_smc_collect();
     }
 
     // align code and data in code segments

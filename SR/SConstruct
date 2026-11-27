@@ -82,7 +82,7 @@ if judy:
 # and the frontend of PE executables (Windows). SR_main.c picks the frontend
 # by the signature of the input.
 env.Append(CPPPATH = ['core'])
-sources = (Glob('core/*.c') + Glob('frontends/le/*.c') + Glob('frontends/pe/*.c')
+sources = (Glob('core/*.c') + Glob('frontends/le/*.c') + Glob('frontends/mz/*.c') + Glob('frontends/pe/*.c')
            + Glob(udis86_path + '/libudis86/*.c'))
 if not judy:
     sources = sources + Glob('core/*.cpp')

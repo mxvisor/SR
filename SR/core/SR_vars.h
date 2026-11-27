@@ -76,6 +76,9 @@ EXTERNAL_VARIABLE uint_fast32_t int_stub_section;
 EXTERNAL_VARIABLE uint_fast32_t int_stub_offset;
 EXTERNAL_VARIABLE int int_stub_used;                    // an instruction takes its address: the output has sr_int_stub
 EXTERNAL_VARIABLE char global_prefix[64];               // global_prefix (SR.cfg): put before every global name (alias) of the output
+EXTERNAL_VARIABLE int real_mode;                        // the input is a real-mode MZ executable of DOS (16-bit code, frontends/mz)
+#define SR_UD_MODE (real_mode ? 16 : 32)              // udis86's mode: 16 for a real-mode input
+EXTERNAL_VARIABLE uint_fast32_t real_mode_load_segment; // real_mode_load_segment (SR.cfg): the segment the image is loaded at (default 0x1020)
 
 EXTERNAL_VARIABLE Pvoid_t import_list;
 
@@ -98,6 +101,15 @@ int SR_get_section_reladr(uint_fast32_t Address, uint_fast32_t *SecNum, uint_fas
 void SR_get_label(char *cbuf, uint_fast32_t Address);
 
 int SR_LoadFile(const char *fname);
+int SR_LoadFile_MZ(const char *fname);
+int SR_is_real_mode_file(const char *fname);
+uint_fast32_t SR_real_mode_cs(uint_fast32_t address);
+int SR_real_mode_add_segment(uint_fast32_t segment);
+int SR_real_mode_far_pointer_entries(void);
+int SR_real_mode_prologue_entries(void);
+int SR_real_mode_looks_like_code(uint_fast32_t ofs, uint_fast32_t segment);
+void SR_real16_smc_collect(void);
+int SR_real16_smc_written(uint_fast32_t linear, unsigned int length);
 int SRW_LoadFile(const char *fname);
 
 int SR_LoadSCI(void);
@@ -124,6 +136,7 @@ int SR_disassemble_find_noret(uint_fast32_t address);
 extrn_data *SR_disassemble_find_proc(unsigned int Entry, uint_fast32_t address);
 
 int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset);
+int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset);
 int SR_disassemble_region_arm(unsigned int Entry, region_data *region);
 int SR_disassemble_region_llasm(unsigned int Entry, region_data *region);
 int SR_disassemble_region_x64(unsigned int Entry, region_data *region);

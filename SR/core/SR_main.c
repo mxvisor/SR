@@ -263,6 +263,13 @@ static void read_cfg(void)
                 exact_push16 = 0;
             }
         }
+        else if ( strcasecmp(str, "real_mode_load_segment") == 0 ) /* str equals "real_mode_load_segment" */
+        {
+            /* A real-mode MZ (frontends/mz): the segment its image is loaded at
+             * (0x1020 by default: after the PSP at 1000h and its environment,
+             * where the SDK's DOS runtime loads it). */
+            real_mode_load_segment = strtoul(param, NULL, 0) & 0xffff;
+        }
         else if ( strcasecmp(str, "int_stub_table") == 0 ) /* str equals "int_stub_table" */
         {
             /* A table of the 256 three-byte stubs `int N / ret` (CD N C3), which a C
@@ -439,12 +446,13 @@ static void initialize_values(void)
 	int_stub_offset = 0;
 	int_stub_used = 0;
 	global_prefix[0] = 0;
+	real_mode_load_segment = 0x1020;
 	self_modifying_code = 0;
 	smc_list = NULL;
 	smc_count = 0;
 
 	ud_init(&ud_obj);
-	ud_set_mode(&ud_obj, 32);
+	ud_set_mode(&ud_obj, SR_UD_MODE);
 	ud_set_syntax(&ud_obj, UD_SYN_INTEL);
 }
 
@@ -472,6 +480,7 @@ int main (int argc, char *argv[])
 		}
 	}
 	platform_dos = !is_pe_file(input_name);
+	real_mode = platform_dos && SR_is_real_mode_file(input_name);
 
 	initialize_values();
 
@@ -530,7 +539,11 @@ int main (int argc, char *argv[])
 	write_log_time(stderr);
 	fprintf(stderr, "Loading EXE file...\n");
 
-	if (platform_dos)
+	if (real_mode)
+	{
+		ret = SR_LoadFile_MZ(input_name);
+	}
+	else if (platform_dos)
 	{
 		ret = SR_LoadFile(input_name);
 	}

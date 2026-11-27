@@ -297,7 +297,7 @@ static int SR_disassemble_fixup_operand(unsigned int Entry, const char *ostr, fi
                 tmpfixup.tofs = ~tmpfixup.tofs;
 
                 ud_init(&tmpud_obj);
-                ud_set_mode(&tmpud_obj, 32);
+                ud_set_mode(&tmpud_obj, SR_UD_MODE);
                 ud_set_syntax(&tmpud_obj, UD_SYN_INTEL);
                 ud_set_input_buffer(&tmpud_obj, tmpbuf, decoded_length + 4);
                 ud_set_pc(&tmpud_obj, section[Entry].start + offset);
@@ -487,6 +487,8 @@ static void SR_disassemble_find_distance(unsigned int Entry, const output_data *
     }
 }
 
+static void r16_address(char *r16_out, const char *dst, const ud_operand_t *op);
+
 // trashes LR_TMPADR, LR_TMP5
 static void SR_disassemble_get_memory_address(char *ostr, enum ll_regs madrreg, const ud_operand_t *op, const fixup_data *fixup, const extrn_data *extrn, enum ud_type reg, enum madr_address_mode mode, struct madr_result *result)
 {
@@ -557,6 +559,16 @@ static void SR_disassemble_get_memory_address(char *ostr, enum ll_regs madrreg, 
     if (mode != MADR_REG && op->size != 8 && op->size != 16 && op->size != 32 && op->size != 64)
     {
         fprintf(stderr, "Error: address size error: %i\n", op->size);
+        return;
+    }
+
+    // 16-bit code (a real-mode input): the base of the segment plus the 16-bit offset
+    if (real_mode)
+    {
+        r16_address(ostr, LLREGSTR(madrreg), op);
+        sprintf(result->madr, "%s", LLREGSTR(madrreg));
+        result->memreg = madrreg;
+        result->align = 1;
         return;
     }
 
@@ -1506,7 +1518,7 @@ static int SR_check_extended_value(unsigned int Entry, uint_fast32_t ofs, int si
     if (prev_output == NULL) return 0;
 
     ud_init(&ud_prev);
-    ud_set_mode(&ud_prev, 32);
+    ud_set_mode(&ud_prev, SR_UD_MODE);
     ud_set_syntax(&ud_prev, UD_SYN_INTEL);
 
     ud_set_input_buffer(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1);
@@ -1867,6 +1879,8 @@ static int SR_smc_operands(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
     return 0;
 }
 
+#include "SR_full_llasm_real16.inc"
+
 int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, uint_fast32_t flags_to_write, uint_fast32_t *pflags_write, uint_fast32_t *pflags_read, int *plast_instruction)
 {
     char cOutput[8192];
@@ -1994,6 +2008,57 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 // the ACTION_* macros: timer checks of the runtime (macros.llinc: call SR_CheckTimer) at calls and jumps;
 // action_macros (SR.cfg), by default only for an LE
 #define OUTPUT_ACTION(x) do { if (action_macros) { OUTPUT_STRING(x); } } while (0)
+
+    // 16-bit code (a real-mode input): its own instructions first (SR_full_llasm_real16.inc)
+    if (real_mode)
+    {
+        // a game's replacement of the instruction (instruction_replacements.sci):
+        // the same as for 32-bit code, whose emitter it replaces entirely
+        replace_data *real16_replace = section_replace_list_FindEntryEqualOrLower(Entry, cur_ofs);
+
+        if ((real16_replace != NULL) && (real16_replace->ofs == cur_ofs))
+        {
+            OUTPUT_STRING(real16_replace->instr);
+            OUTPUT_STRING("\n");
+            last_instruction = -1;
+            goto real16_done;
+        }
+
+        // the program writes bytes of the instruction (core/SR_real16.c)
+        r16_linear_operand = 0;
+        if (SR_real16_smc_written(section[Entry].start + cur_ofs, decoded_length))
+        {
+            int smc = SR_llasm_real16_smc(Entry, cur_ofs, decoded_length, cOutput);
+
+            // a form SR cannot read from memory: a variable in the code segment that the first
+            // pass took for code, as a rule; the static bytes stay, a warning names it
+            if (smc < 0 && !SR_llasm_dry_run)
+            {
+                fprintf(stderr, "Warning: self-modifying code: SR keeps the static bytes of 0x%x - %s\n", (unsigned int)(section[Entry].start + cur_ofs), output->str);
+            }
+            if (smc > 0)
+            {
+                if (flags_write == FL_SPECIFIC) flags_write = FL_NONE;
+                if (flags_read == FL_SPECIFIC) flags_read = FL_NONE;
+                goto real16_done;
+            }
+        }
+
+        int real16 = SR_llasm_real16(Entry, cur_ofs, decoded_length, cOutput, &last_instruction);
+
+        if (real16 < 0)
+        {
+            fprintf(stderr, "Error: real-mode instruction - %i - %i (0x%x) - %s\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs), output->str);
+            return 5;
+        }
+        if (real16 > 0)
+        {
+            // what the 32-bit case of the instruction would say of the flags (mov with a segment register)
+            if (flags_write == FL_SPECIFIC) flags_write = FL_NONE;
+            if (flags_read == FL_SPECIFIC) flags_read = FL_NONE;
+            goto real16_done;
+        }
+    }
 
     switch (ud_obj.mnemonic)
     {
@@ -5123,6 +5188,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         case UD_Ijnz:
         case UD_Ijs:
         case UD_Ijz:
+        case UD_Ijo:
+        case UD_Ijno:
             {
                 /* no flags affected */
 
@@ -5193,7 +5260,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         ud_t ud_prev;
 
                         ud_init(&ud_prev);
-                        ud_set_mode(&ud_prev, 32);
+                        ud_set_mode(&ud_prev, SR_UD_MODE);
                         ud_set_syntax(&ud_prev, UD_SYN_INTEL);
 
                         ud_set_input_buffer(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1);
@@ -5361,7 +5428,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (fixup[0] == NULL &&
                     ud_obj.operand[0].type == UD_OP_JIMM &&
-                    (ud_obj.operand[0].size == 32 || ud_obj.operand[0].size == 8)
+                    (ud_obj.operand[0].size == 32 || ud_obj.operand[0].size == 8 || (real_mode && ud_obj.operand[0].size == 16))
                     )
                 {
                     uint32_t address;
@@ -5372,6 +5439,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         backward = (ud_obj.operand[0].lval.sdword < 0)?1:0;
                         address = ud_obj.operand[0].lval.sdword + (uint32_t) ud_obj.pc;
+                    }
+                    else if (ud_obj.operand[0].size == 16)
+                    {
+                        // a near jump of 16-bit code
+                        backward = (ud_obj.operand[0].lval.sword < 0)?1:0;
+                        address = ud_obj.operand[0].lval.sword + (uint32_t) ud_obj.pc;
                     }
                     else
                     {
@@ -5438,6 +5511,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             OUTPUT_STRING("and tmp1, eflags, PF\n");
                             jumpifzero = (ud_obj.mnemonic == UD_Ijp)?0:1;
+                        }
+                        else if ((ud_obj.mnemonic == UD_Ijo) || (ud_obj.mnemonic == UD_Ijno))
+                        {
+                            OUTPUT_STRING("and tmp1, eflags, OF\n");
+                            jumpifzero = (ud_obj.mnemonic == UD_Ijo)?0:1;
                         }
                         else if ((ud_obj.mnemonic == UD_Ijb) || (ud_obj.mnemonic == UD_Ijae))
                         {
@@ -5860,7 +5938,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (ud_obj.operand[0].type == UD_OP_REG)
                 {
-                    if (ud_obj.mnemonic == UD_Imov &&
+                    if (ud_obj.mnemonic == UD_Imov && !real_mode &&
                         ud_obj.operand[1].type == UD_OP_MEM &&
                         ud_obj.operand[1].base == UD_NONE &&
                         ud_obj.operand[1].index == UD_NONE &&
@@ -6079,7 +6157,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
                 {
-                    if (ud_obj.mnemonic == UD_Imov &&
+                    if (ud_obj.mnemonic == UD_Imov && !real_mode &&
                         ud_obj.operand[0].base == UD_NONE &&
                         ud_obj.operand[0].index == UD_NONE &&
                         fixup[0] == NULL &&
@@ -9942,6 +10020,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             return 5;
     }
+real16_done:
 
     if (llasm_register_error)
     {

@@ -51,6 +51,9 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
     finished = 0;
     last_instruction = 2;
     flags_to_write = region->flags_to_write;
+    // 16-bit code (a real-mode input): every region leaves all the arithmetic flags computed, as its
+    // successor is not always known (a function returns a result in CF: call / jnc)
+    if (real_mode) flags_to_write |= FL_CARRY | FL_PARITY | FL_ADJUST | FL_ZERO | FL_SIGN | FL_OVERFLOW;
 
     orig_ebp_dword_aligned = ebp_dword_aligned;
     orig_esp_dword_aligned = esp_dword_aligned;
@@ -356,7 +359,7 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
                 }
             }*/
 
-            if (flags_to_write)
+            if (flags_to_write && !real_mode)
             {
                 fprintf(stderr, "Error: unknown flags on start of region - %i - %i (0x%x) - 0x%x\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs), (unsigned int)flags_to_write);
 

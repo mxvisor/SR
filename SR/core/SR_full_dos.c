@@ -198,7 +198,7 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
                 tmpfixup.tofs = ~tmpfixup.tofs;
 
                 ud_init(&tmpud_obj);
-                ud_set_mode(&tmpud_obj, 32);
+                ud_set_mode(&tmpud_obj, SR_UD_MODE);
                 ud_set_syntax(&tmpud_obj, UD_SYN_INTEL);
                 ud_set_input_buffer(&tmpud_obj, tmpbuf, decoded_length + 4);
                 ud_set_pc(&tmpud_obj, section[Entry].start + offset);
@@ -381,7 +381,7 @@ static int noret_analyse(uint32_t start, int depth)
     ud_t ud;
 
     ud_init(&ud);
-    ud_set_mode(&ud, 32);
+    ud_set_mode(&ud, SR_UD_MODE);
     ud_set_syntax(&ud, UD_SYN_INTEL);
 
     stack[sp].address = start;
