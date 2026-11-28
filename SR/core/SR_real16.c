@@ -38,14 +38,23 @@
 #include "SR_defs.h"
 #include "SR_vars.h"
 
+/* the target of a near jump from pc (the address of the next instruction) by
+ * rel: in real mode pc + rel (no code segment of a real-mode program is near
+ * 64 KiB); an NE segment has its 64 KiB of its own, and the offset wraps in it */
+uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel)
+{
+    uint_fast32_t base;
+
+    if (!ne_mode) return pc + rel;
+    base = SR_seg_base(SR_real_mode_cs(pc - 1));
+    return base + ((pc - base + rel) & 0xffff);
+}
+
 static uint_fast32_t real16_jump_target(void)
 {
     const ud_operand_t *op = &(ud_obj.operand[0]);
-    uint_fast32_t pc = (uint_fast32_t) ud_obj.pc;
 
-    // a near target stays in the segment: no code segment is near 64 KiB
-    if (op->size == 8) return pc + op->lval.sbyte;
-    return pc + op->lval.sword;
+    return SR_real16_near_target((uint_fast32_t) ud_obj.pc, (op->size == 8) ? op->lval.sbyte : op->lval.sword);
 }
 
 static uint_fast32_t real16_far_target(void)
@@ -53,7 +62,7 @@ static uint_fast32_t real16_far_target(void)
     const ud_operand_t *op = &(ud_obj.operand[0]);
 
     SR_real_mode_add_segment(op->lval.ptr.seg);
-    return ((uint_fast32_t) op->lval.ptr.seg << 4) + op->lval.ptr.off;
+    return SR_seg_base(op->lval.ptr.seg) + op->lval.ptr.off;
 }
 
 /* Self-modifying code: the program writes its own instructions through
@@ -130,7 +139,7 @@ void SR_real16_smc_collect(void)
 
     for (i = 0; i < smc_writes_count; i++)
     {
-        const uint_fast32_t base = SR_real_mode_cs(smc_writes[i].at) << 4;
+        const uint_fast32_t base = SR_seg_base(SR_real_mode_cs(smc_writes[i].at));
         unsigned int j;
 
         for (j = 0; j < smc_writes[i].size; j++)
@@ -204,7 +213,7 @@ static void real16_switch_table(unsigned int Entry, uint_fast32_t offset)
 {
     const ud_operand_t *op = &(ud_obj.operand[0]);
     output_data *prev;
-    uint_fast32_t cs, table, index, count = 0, at = offset;
+    uint_fast32_t cs, table, index, count = 0, at = offset, lowest;
     long base = -1;
     unsigned int value;
     int back, bounded = 0;
@@ -242,36 +251,59 @@ static void real16_switch_table(unsigned int Entry, uint_fast32_t offset)
     if (count > 256) return;
 
     cs = SR_real_mode_cs(section[Entry].start + offset);
-    table = (cs << 4) + (uint_fast32_t) base;
+    table = SR_seg_base(cs) + (uint_fast32_t) base;
+    lowest = 0xffffffffu;
     for (index = 0; index < count; index++)
     {
         uint_fast32_t entry = table + 2 * index - section[Entry].start;
         uint_fast32_t target;
 
         if (entry + 2 > section[Entry].size) break;
-        target = (cs << 4) + (section[Entry].adr[entry] | (section[Entry].adr[entry + 1] << 8));
+        target = SR_seg_base(cs) + (section[Entry].adr[entry] | (section[Entry].adr[entry + 1] << 8));
         if (!bounded)
         {
+            // a table after its jump ends where the code it jumps to begins
+            if (table > section[Entry].start + offset && table + 2 * index >= lowest) break;
             if (target < section[Entry].start || target >= section[Entry].start + section[Entry].size) break;
             if (SR_real_mode_cs(target) != cs || !SR_real_mode_looks_like_code(target - section[Entry].start, cs)) break;
+            if (target > table && target < lowest) lowest = target;
         }
         real16_add(Entry, section[Entry].start + offset, target);
     }
 }
 
 /* A far pointer to code the code makes itself: mov [m], reg after reg got an
- * offset (mov reg, imm or lea reg, [imm]), then mov [m + 2], cs.  The offset
- * in CS becomes an entry (a callback, a default handler). */
+ * offset (mov reg, imm or lea reg, [imm]), or mov word [m], imm, then
+ * mov [m + 2], cs.  The offset in CS becomes an entry (a callback, a default
+ * handler, Borland's ExitProc). */
+// the displacement of a 16-bit memory operand
+static uint_fast32_t real16_disp(const ud_operand_t *op)
+{
+    if (op->offset == 8) return (uint16_t)(int16_t) op->lval.sbyte;
+    if (op->offset == 16) return op->lval.uword;
+    return 0;
+}
+
+// the operand is [m - 2] of the memory operand of mov [m], cs: the same
+// address registers (in real mode none), the displacement 2 lower
+static int real16_cs_pointer_low(const ud_operand_t *low, const ud_operand_t *op)
+{
+    if (low->type != UD_OP_MEM || low->base != op->base || low->index != op->index) return 0;
+    if (!ne_mode && (low->base != UD_NONE || low->index != UD_NONE || low->offset != 16)) return 0;
+    return real16_disp(low) == ((real16_disp(op) - 2) & 0xffff);
+}
+
 static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
 {
     const ud_operand_t *op = &(ud_obj.operand[0]);
-    uint_fast32_t at = offset, cs, disp;
+    uint_fast32_t at = offset, cs;
     enum ud_type reg = UD_NONE;
     int back;
 
     if (op->type != UD_OP_MEM || ud_obj.operand[1].type != UD_OP_REG || ud_obj.operand[1].base != UD_R_CS) return;
-    if (op->offset != 16 || op->base != UD_NONE || op->index != UD_NONE) return;
-    disp = op->lval.uword;
+    // an NE: also [bx/bp/si/di + disp] (a record of Pascal's, as a text
+    // file's functions)
+    if (op->index != UD_NONE || (op->base != UD_NONE && !ne_mode) || (op->base == UD_NONE && op->offset != 16)) return;
     cs = SR_real_mode_cs(section[Entry].start + offset);
 
     for (back = 0; back < 4; back++)
@@ -289,11 +321,17 @@ static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
         if (reg == UD_NONE)
         {
             // mov [m], reg
-            if (ud.mnemonic == UD_Imov && ud.operand[0].type == UD_OP_MEM && ud.operand[0].base == UD_NONE &&
-                ud.operand[0].index == UD_NONE && ud.operand[0].offset == 16 && ud.operand[0].lval.uword == ((disp - 2) & 0xffff) &&
+            if (ud.mnemonic == UD_Imov && real16_cs_pointer_low(&ud.operand[0], op) &&
                 ud.operand[1].type == UD_OP_REG && ud.operand[1].base >= UD_R_AX && ud.operand[1].base <= UD_R_DI)
             {
                 reg = ud.operand[1].base;
+            }
+            // mov word [m], imm (an NE; in real mode this was never seen)
+            else if (ne_mode && ud.mnemonic == UD_Imov && real16_cs_pointer_low(&ud.operand[0], op) &&
+                     ud.operand[0].size == 16 && ud.operand[1].type == UD_OP_IMM)
+            {
+                real16_add(Entry, section[Entry].start + offset, SR_seg_base(cs) + ud.operand[1].lval.uword);
+                return;
             }
             continue;
         }
@@ -306,7 +344,7 @@ static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
             else if (ud.mnemonic == UD_Ilea && ud.operand[1].type == UD_OP_MEM && ud.operand[1].base == UD_NONE &&
                      ud.operand[1].index == UD_NONE) value = (ud.operand[1].offset == 16) ? ud.operand[1].lval.uword : (uint16_t)(int16_t) ud.operand[1].lval.sbyte;
             else return;
-            real16_add(Entry, section[Entry].start + offset, (cs << 4) + value);
+            real16_add(Entry, section[Entry].start + offset, SR_seg_base(cs) + value);
             return;
         }
     }
@@ -316,6 +354,35 @@ static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
  * 25xxh or mov ah, 25h), DX an offset (mov dx, imm) and DS a segment (mov ds,
  * reg after mov reg, cs or mov reg, imm; push cs / pop ds), in the eight
  * instructions before.  DS:DX becomes an entry. */
+/* An NE: a handler the code gives DPMI (int 31h: AX = 0203h an exception,
+ * 0205h an interrupt), CX:DX with mov cx, cs and mov dx, imm in the eight
+ * instructions before.  CS:DX becomes an entry. */
+static void real16_dpmi_vector(unsigned int Entry, uint_fast32_t offset)
+{
+    uint_fast32_t at = offset, cs = SR_real_mode_cs(section[Entry].start + offset);
+    long dx = -1;
+    int cx_cs = 0, back;
+
+    for (back = 0; back < 8 && (dx < 0 || !cx_cs); back++)
+    {
+        output_data *prev = section_output_list_FindEntryLower(Entry, at);
+        ud_t ud;
+
+        if (prev == NULL || prev->type != OT_INSTRUCTION) break;
+        at = prev->ofs;
+        ud_init(&ud);
+        ud_set_mode(&ud, 16);
+        ud_set_input_buffer(&ud, &(section[Entry].adr[at]), prev->len + 1);
+        if (ud_disassemble(&ud) == 0) break;
+        if (ud.mnemonic == UD_Icall || ud.mnemonic == UD_Iint || ud.mnemonic == UD_Iret || ud.mnemonic == UD_Iretf || ud.mnemonic == UD_Ijmp) break;
+        if (ud.mnemonic != UD_Imov || ud.operand[0].type != UD_OP_REG) continue;
+        if (ud.operand[0].base == UD_R_DX && dx < 0 && ud.operand[1].type == UD_OP_IMM) dx = ud.operand[1].lval.uword;
+        else if (ud.operand[0].base == UD_R_CX && ud.operand[1].type == UD_OP_REG && ud.operand[1].base == UD_R_CS) cx_cs = 1;
+    }
+    if (dx < 0 || !cx_cs) return;
+    real16_add(Entry, section[Entry].start + offset, SR_seg_base(cs) + (uint_fast32_t) dx);
+}
+
 static void real16_set_vector(unsigned int Entry, uint_fast32_t offset)
 {
     uint_fast32_t at = offset, cs = SR_real_mode_cs(section[Entry].start + offset);
@@ -323,6 +390,11 @@ static void real16_set_vector(unsigned int Entry, uint_fast32_t offset)
     int ah25 = 0, back, ds_from = 0;   /* 1: mov ds, ax; 2: pop ds */
     enum ud_type ds_reg = UD_NONE;
 
+    if (ne_mode && ud_obj.operand[0].lval.ubyte == 0x31)
+    {
+        real16_dpmi_vector(Entry, offset);
+        return;
+    }
     if (ud_obj.operand[0].lval.ubyte != 0x21) return;
 
     for (back = 0; back < 8 && (dx < 0 || ds < 0 || !ah25); back++)
@@ -355,7 +427,7 @@ static void real16_set_vector(unsigned int Entry, uint_fast32_t offset)
         else if (ud.mnemonic == UD_Ipush && ds_from == 2 && ds < 0 && ud.operand[0].type == UD_OP_REG && ud.operand[0].base == UD_R_CS) ds = cs;
     }
     if (dx < 0 || ds < 0 || !ah25) return;
-    real16_add(Entry, section[Entry].start + offset, ((uint_fast32_t) ds << 4) + (uint_fast32_t) dx);
+    real16_add(Entry, section[Entry].start + offset, SR_seg_base((uint_fast32_t) ds) + (uint_fast32_t) dx);
 }
 
 int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
@@ -425,6 +497,13 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
                 if (ud_obj.operand[0].type == UD_OP_JIMM || ud_obj.operand[0].type == UD_OP_PTR)
                 {
                     address = (ud_obj.operand[0].type == UD_OP_JIMM) ? real16_jump_target() : real16_far_target();
+                    if (ne_mode && SR_ne_is_import(address))
+                    {
+                        // an import (frontends/ne): the runtime's
+                        sprintf(cResult, "call far 0x%x", (unsigned int)address);
+                        real16_bound(Entry, offset + decoded_length, 1, 0);
+                        break;
+                    }
                     real16_add(Entry, section[Entry].start + offset, address);
                     SR_get_label(cLabel, address);
                     sprintf(cResult, "call %s%s", (ud_obj.operand[0].type == UD_OP_PTR) ? "far " : "", cLabel);
@@ -462,6 +541,12 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
                 if (ud_obj.operand[0].type == UD_OP_JIMM || ud_obj.operand[0].type == UD_OP_PTR)
                 {
                     address = (ud_obj.operand[0].type == UD_OP_JIMM) ? real16_jump_target() : real16_far_target();
+                    if (ne_mode && SR_ne_is_import(address))
+                    {
+                        sprintf(cResult, "jmp far 0x%x", (unsigned int)address);
+                        finished = 1;
+                        break;
+                    }
                     real16_add(Entry, section[Entry].start + offset, address);
                     SR_get_label(cLabel, address);
                     sprintf(cResult, "jmp %s%s", (ud_obj.operand[0].type == UD_OP_PTR) ? "far " : "", cLabel);

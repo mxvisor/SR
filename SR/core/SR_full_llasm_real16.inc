@@ -69,7 +69,37 @@ static const char *r16_segvar(enum ud_type seg)
         case UD_R_CS: return "x86_cs";
         case UD_R_ES: return "x86_es";
         case UD_R_SS: return "x86_ss";
+        case UD_R_FS: return "x86_fs";
+        case UD_R_GS: return "x86_gs";
         default: return "x86_ds";
+    }
+}
+
+// an NE (protected mode): the variable of the selector in a segment register
+static const char *r16_selvar(enum ud_type seg)
+{
+    switch (seg)
+    {
+        case UD_R_CS: return "x86_cs_sel";
+        case UD_R_ES: return "x86_es_sel";
+        case UD_R_SS: return "x86_ss_sel";
+        case UD_R_FS: return "x86_fs_sel";
+        case UD_R_GS: return "x86_gs_sel";
+        default: return "x86_ds_sel";
+    }
+}
+
+// the number of a segment register for x86_segment16 (as the CPU numbers them)
+static unsigned int r16_segnum(enum ud_type seg)
+{
+    switch (seg)
+    {
+        case UD_R_ES: return 0;
+        case UD_R_CS: return 1;
+        case UD_R_SS: return 2;
+        case UD_R_FS: return 4;
+        case UD_R_GS: return 5;
+        default: return 3;
     }
 }
 
@@ -109,6 +139,7 @@ static void r16_offset(char *r16_out, const char *dst, const ud_operand_t *op)
 
     if (op->offset == 8) disp = op->lval.sbyte;
     else if (op->offset == 16) disp = op->lval.sword;
+    else if (op->offset == 32) disp = (int32_t) op->lval.udword;
     else disp = 0;
 
     if (op->base != UD_NONE)
@@ -118,7 +149,14 @@ static void r16_offset(char *r16_out, const char *dst, const ud_operand_t *op)
     }
     if (op->index != UD_NONE)
     {
-        if (first) R16_OUT("mov tmp5, %s\n", X862LLSTR(op->index));
+        if (op->scale > 1)
+        {
+            // a 32-bit address ([reg + reg*n], the address-size prefix)
+            R16_OUT("shl tmpadr, %s, %u\n", X862LLSTR(op->index), (op->scale == 8) ? 3u : (op->scale == 4) ? 2u : 1u);
+            if (first) R16_OUT("mov tmp5, tmpadr\n");
+            else R16_OUT("add tmp5, tmp5, tmpadr\n");
+        }
+        else if (first) R16_OUT("mov tmp5, %s\n", X862LLSTR(op->index));
         else R16_OUT("add tmp5, tmp5, %s\n", X862LLSTR(op->index));
         first = 0;
     }
@@ -173,8 +211,15 @@ static void r16_push_return(char *r16_out, uint_fast32_t next)
 // pushes CS (a far call)
 static void r16_push_cs(char *r16_out)
 {
-    R16_OUT("load tmp5, x86_cs, 4\n");
-    R16_OUT("lshr tmp5, tmp5, 4\n");
+    if (ne_mode)
+    {
+        R16_OUT("load tmp5, x86_cs_sel, 4\n");
+    }
+    else
+    {
+        R16_OUT("load tmp5, x86_cs, 4\n");
+        R16_OUT("lshr tmp5, tmp5, 4\n");
+    }
     r16_push(r16_out, "tmp5");
 }
 
@@ -188,10 +233,17 @@ static int r16_read(char *r16_out, const char *dst, const ud_operand_t *op)
         {
             R16_OUT("and %s, %s, 0xffff\n", dst, X862LLSTR(op->base));
         }
-        else if (op->base == UD_R_CS || op->base == UD_R_DS || op->base == UD_R_ES || op->base == UD_R_SS)
+        else if (op->base == UD_R_CS || op->base == UD_R_DS || op->base == UD_R_ES || op->base == UD_R_SS || op->base == UD_R_FS || op->base == UD_R_GS)
         {
-            R16_OUT("load %s, %s, 4\n", dst, r16_segvar(op->base));
-            R16_OUT("lshr %s, %s, 4\n", dst, dst);
+            if (ne_mode)
+            {
+                R16_OUT("load %s, %s, 4\n", dst, r16_selvar(op->base));
+            }
+            else
+            {
+                R16_OUT("load %s, %s, 4\n", dst, r16_segvar(op->base));
+                R16_OUT("lshr %s, %s, 4\n", dst, dst);
+            }
         }
         else return 0;
     }
@@ -211,14 +263,50 @@ static int r16_read(char *r16_out, const char *dst, const ud_operand_t *op)
 // a segment register gets the 16-bit value in the llasm register src
 static void r16_set_segment(char *r16_out, enum ud_type seg, const char *src)
 {
+    if (ne_mode)
+    {
+        // the selector and its base, from the runtime's LDT
+        R16_OUT("and tmp5, %s, 0xffff\n", src);
+        R16_OUT("call x86_segment16 $, %u, tmp5\n", r16_segnum(seg));
+        return;
+    }
     R16_OUT("and tmp5, %s, 0xffff\n", src);
     R16_OUT("shl tmp5, tmp5, 4\n");
     R16_OUT("store tmp5, %s, 4\n", r16_segvar(seg));
 }
 
+/* a far transfer through memory or the stack: CS gets the selector (segment)
+ * in the register sel (trashed), dst the linear address of the offset in the
+ * register off */
+static void r16_far_target(char *r16_out, const char *sel, const char *off, const char *dst)
+{
+    if (ne_mode)
+    {
+        R16_OUT("call x86_segment16 $, 1, %s\n", sel);
+        R16_OUT("load %s, x86_cs, 4\n", sel);
+        R16_OUT("add %s, %s, %s\n", dst, sel, off);
+        return;
+    }
+    R16_OUT("shl %s, %s, 4\n", sel, sel);
+    R16_OUT("add %s, %s, %s\n", dst, sel, off);
+    R16_OUT("store %s, x86_cs, 4\n", sel);
+}
+
+// CS of a far call or jump to a constant selector (segment)
+static void r16_far_cs_const(char *r16_out, uint_fast32_t seg)
+{
+    R16_OUT("mov tmp1, 0x%x\n", (unsigned int)SR_seg_base(seg));
+    R16_OUT("store tmp1, x86_cs, 4\n");
+    if (ne_mode)
+    {
+        R16_OUT("mov tmp1, 0x%x\n", (unsigned int)(seg & 0xffff));
+        R16_OUT("store tmp1, x86_cs_sel, 4\n");
+    }
+}
+
 static int r16_is_segment(const ud_operand_t *op)
 {
-    return op->type == UD_OP_REG && (op->base == UD_R_ES || op->base == UD_R_CS || op->base == UD_R_SS || op->base == UD_R_DS);
+    return op->type == UD_OP_REG && (op->base == UD_R_ES || op->base == UD_R_CS || op->base == UD_R_SS || op->base == UD_R_DS || op->base == UD_R_FS || op->base == UD_R_GS);
 }
 
 /* Self-modifying code (SR_real16_smc_written): the program writes bytes of
@@ -299,10 +387,110 @@ static int SR_llasm_real16_smc(unsigned int Entry, uint_fast32_t cur_ofs, unsign
     return -1;
 }
 
+/* An 8-, 16- or 32-bit register or memory operand into the llasm register dst
+ * (zero-extended), and back from src; the address of a memory operand is in
+ * tmp3 (r16_operand_load computes it).  0: an operand of another kind. */
+static int r16_operand_load(char *r16_out, const char *dst, const ud_operand_t *op)
+{
+    if (op->type == UD_OP_MEM)
+    {
+        r16_address(r16_out, "tmp3", op);
+        R16_OUT("%s %s, tmp3, 1\n", (op->size == 8) ? "load8z" : (op->size == 16) ? "load16z" : "load", dst);
+        return 1;
+    }
+    if (op->type != UD_OP_REG) return 0;
+    if (op->base >= UD_R_EAX && op->base <= UD_R_EDI) R16_OUT("mov %s, %s\n", dst, X862LLSTR(op->base));
+    else if (op->base >= UD_R_AX && op->base <= UD_R_DI) R16_OUT("and %s, %s, 0xffff\n", dst, X862LLSTR(op->base));
+    else if (op->base >= UD_R_AL && op->base <= UD_R_BL) R16_OUT("and %s, %s, 0xff\n", dst, X862LLSTR(op->base));
+    else if (op->base >= UD_R_AH && op->base <= UD_R_BH)
+    {
+        R16_OUT("lshr %s, %s, 8\n", dst, X862LLSTR(op->base));
+        R16_OUT("and %s, %s, 0xff\n", dst, dst);
+    }
+    else return 0;
+    return 1;
+}
+
+static void r16_operand_store(char *r16_out, const char *src, const ud_operand_t *op)
+{
+    if (op->type == UD_OP_MEM)
+    {
+        R16_OUT("%s %s, tmp3, 1\n", (op->size == 8) ? "store8" : (op->size == 16) ? "store16" : "store", src);
+    }
+    else if (op->base >= UD_R_EAX && op->base <= UD_R_EDI) R16_OUT("mov %s, %s\n", X862LLSTR(op->base), src);
+    else if (op->base >= UD_R_AX && op->base <= UD_R_DI) R16_OUT("ins16 %s, %s, %s\n", X862LLSTR(op->base), X862LLSTR(op->base), src);
+    else if (op->base >= UD_R_AL && op->base <= UD_R_BL) R16_OUT("ins8ll %s, %s, %s\n", X862LLSTR(op->base), X862LLSTR(op->base), src);
+    else R16_OUT("ins8hl %s, %s, %s\n", X862LLSTR(op->base), X862LLSTR(op->base), src);
+}
+
+/* A shift or rotation whose flags the code after it reads and the 32-bit
+ * cases do not compute (a count in CL; shld, shrd): x86_shift16 of the
+ * runtime does it, flags and all (a count of 0 leaves them).  kind: the
+ * operation (SR_SHIFT16_*) | the operand's bytes << 4 | the count << 8.
+ * 0: not such an instruction, or no flag of it is needed. */
+#define SR_SHIFT16_ROL  0
+#define SR_SHIFT16_ROR  1
+#define SR_SHIFT16_RCL  2
+#define SR_SHIFT16_RCR  3
+#define SR_SHIFT16_SHL  4
+#define SR_SHIFT16_SHR  5
+#define SR_SHIFT16_SAR  7
+#define SR_SHIFT16_SHLD 8
+#define SR_SHIFT16_SHRD 9
+
+static int r16_shift(char *r16_out, uint_fast32_t flags_needed)
+{
+    const ud_operand_t *op0 = &(ud_obj.operand[0]);
+    const ud_operand_t *op1 = &(ud_obj.operand[1]);
+    const ud_operand_t *opc;
+    unsigned int kind;
+
+    switch (ud_obj.mnemonic)
+    {
+        case UD_Irol: kind = SR_SHIFT16_ROL; break;
+        case UD_Iror: kind = SR_SHIFT16_ROR; break;
+        case UD_Ircl: kind = SR_SHIFT16_RCL; break;
+        case UD_Ircr: kind = SR_SHIFT16_RCR; break;
+        case UD_Ishl: kind = SR_SHIFT16_SHL; break;
+        case UD_Ishr: kind = SR_SHIFT16_SHR; break;
+        case UD_Isar: kind = SR_SHIFT16_SAR; break;
+        case UD_Ishld: kind = SR_SHIFT16_SHLD; break;
+        case UD_Ishrd: kind = SR_SHIFT16_SHRD; break;
+        default: return 0;
+    }
+    if (!(flags_needed & (FL_CARRY | FL_PARITY | FL_ZERO | FL_SIGN | FL_OVERFLOW))) return 0;
+    opc = (kind >= SR_SHIFT16_SHLD) ? &(ud_obj.operand[2]) : op1;
+    // the 32-bit cases compute the flags of a constant count of the simple shifts and rotations
+    if (kind < SR_SHIFT16_SHLD && !(opc->type == UD_OP_REG && opc->base == UD_R_CL)) return 0;
+    if (op0->size != 8 && op0->size != 16 && op0->size != 32) return 0;
+
+    if (!r16_operand_load(r16_out, "tmp1", op0)) return 0;
+    if (kind >= SR_SHIFT16_SHLD)
+    {
+        if (op1->type != UD_OP_REG || !r16_operand_load(r16_out, "tmp2", op1)) return 0;
+    }
+    else R16_OUT("mov tmp2, 0\n");
+    kind |= (op0->size / 8) << 4;
+    if (opc->type == UD_OP_REG && opc->base == UD_R_CL)
+    {
+        R16_OUT("and tmp4, ecx, 0xff\n");
+        R16_OUT("shl tmp4, tmp4, 8\n");
+        R16_OUT("or tmp4, tmp4, 0x%x\n", kind);
+    }
+    else if (opc->type == UD_OP_IMM)
+    {
+        R16_OUT("mov tmp4, 0x%x\n", kind | ((opc->lval.ubyte & 0xff) << 8));
+    }
+    else return 0;
+    R16_OUT("call x86_shift16 $, tmp1, tmp2, tmp4\n");
+    r16_operand_store(r16_out, "tmp0", op0);
+    return 1;
+}
+
 /* Returns 1 when the instruction is translated into r16_out, 0 when the
  * 32-bit cases translate it, -1 on an error.  *plast is the
  * last_instruction of SR_disassemble_llasm_instruction. */
-static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned int decoded_length, char *r16_out, int *plast)
+static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned int decoded_length, char *r16_out, int *plast, uint_fast32_t flags_needed)
 {
     uint_fast32_t linear = section[Entry].start + cur_ofs;
     uint_fast32_t next = linear + decoded_length;
@@ -396,21 +584,24 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             {
                 if (op0->type == UD_OP_JIMM)
                 {
-                    address = (uint_fast32_t) ud_obj.pc + ((op0->size == 8) ? op0->lval.sbyte : op0->lval.sword);
+                    address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, (op0->size == 8) ? op0->lval.sbyte : op0->lval.sword);
                 }
                 else
                 {
-                    address = ((uint_fast32_t) op0->lval.ptr.seg << 4) + op0->lval.ptr.off;
+                    address = SR_seg_base(op0->lval.ptr.seg) + op0->lval.ptr.off;
                     r16_push_cs(r16_out);
                 }
                 r16_push_return(r16_out, next);
-                if (op0->type == UD_OP_PTR)
-                {
-                    R16_OUT("mov tmp1, 0x%x\n", (unsigned int)op0->lval.ptr.seg << 4);
-                    R16_OUT("store tmp1, x86_cs, 4\n");
-                }
+                if (op0->type == UD_OP_PTR) r16_far_cs_const(r16_out, op0->lval.ptr.seg);
                 SR_add_label(Entry, cur_ofs + decoded_length);
                 if (action_macros) R16_OUT("ACTION_CALL\n");
+                if (ne_mode && SR_ne_is_import(address))
+                {
+                    // an import (frontends/ne): the runtime's dispatcher serves it
+                    R16_OUT("mov tmp4, 0x%x\n", (unsigned int)address);
+                    r16_dispatch(r16_out, "tmp4");
+                    return 1;
+                }
                 SR_get_label(cLabel, address);
                 R16_OUT("tcall %s\n", cLabel);
                 return 1;
@@ -423,17 +614,28 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 R16_OUT("load16z tmp1, tmp3, 1\n");
                 R16_OUT("add tmp3, tmp3, 2\n");
                 R16_OUT("load16z tmp2, tmp3, 1\n");
-                R16_OUT("shl tmp2, tmp2, 4\n");
-                R16_OUT("add tmp4, tmp2, tmp1\n");
-                r16_push_cs(r16_out);
+                if (ne_mode)
+                {
+                    // the pushes before CS changes (x86_segment16 sets it)
+                    r16_push_cs(r16_out);
+                    r16_push_return(r16_out, next);
+                    r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
+                }
+                else
+                {
+                    R16_OUT("shl tmp2, tmp2, 4\n");
+                    R16_OUT("add tmp4, tmp2, tmp1\n");
+                    r16_push_cs(r16_out);
+                    r16_push_return(r16_out, next);
+                    R16_OUT("store tmp2, x86_cs, 4\n");
+                }
             }
             else
             {
                 if (!r16_read(r16_out, "tmp1", op0)) return -1;
                 r16_code_address(r16_out, "tmp4", "tmp1");
+                r16_push_return(r16_out, next);
             }
-            r16_push_return(r16_out, next);
-            if (ud_obj.br_far) R16_OUT("store tmp2, x86_cs, 4\n");
             SR_add_label(Entry, cur_ofs + decoded_length);
             if (action_macros) R16_OUT("ACTION_CALL\n");
             r16_dispatch(r16_out, "tmp4");
@@ -448,17 +650,22 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 if (op0->type == UD_OP_JIMM)
                 {
                     int32_t rel = (op0->size == 8) ? op0->lval.sbyte : op0->lval.sword;
-                    address = (uint_fast32_t) ud_obj.pc + rel;
+                    address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, rel);
                     backward = rel < 0;
                 }
                 else
                 {
-                    address = ((uint_fast32_t) op0->lval.ptr.seg << 4) + op0->lval.ptr.off;
+                    address = SR_seg_base(op0->lval.ptr.seg) + op0->lval.ptr.off;
                     backward = address <= linear;
-                    R16_OUT("mov tmp1, 0x%x\n", (unsigned int)op0->lval.ptr.seg << 4);
-                    R16_OUT("store tmp1, x86_cs, 4\n");
+                    r16_far_cs_const(r16_out, op0->lval.ptr.seg);
                 }
                 if (backward && action_macros) R16_OUT("ACTION_UNCONDITIONAL_JUMP\n");
+                if (ne_mode && SR_ne_is_import(address))
+                {
+                    R16_OUT("mov tmp4, 0x%x\n", (unsigned int)address);
+                    r16_dispatch(r16_out, "tmp4");
+                    return 1;
+                }
                 SR_get_label(cLabel, address);
                 R16_OUT("tcall %s\n", cLabel);
                 return 1;
@@ -470,9 +677,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 R16_OUT("load16z tmp1, tmp3, 1\n");
                 R16_OUT("add tmp3, tmp3, 2\n");
                 R16_OUT("load16z tmp2, tmp3, 1\n");
-                R16_OUT("shl tmp2, tmp2, 4\n");
-                R16_OUT("add tmp4, tmp2, tmp1\n");
-                R16_OUT("store tmp2, x86_cs, 4\n");
+                r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
             }
             else
             {
@@ -495,9 +700,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             else
             {
                 r16_pop(r16_out, "tmp2");
-                R16_OUT("shl tmp2, tmp2, 4\n");
-                R16_OUT("add tmp4, tmp2, tmp1\n");
-                R16_OUT("store tmp2, x86_cs, 4\n");
+                r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
             }
             if (ud_obj.mnemonic == UD_Iiretw)
             {
@@ -518,7 +721,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Iloope:
         case UD_Iloopne:
         case UD_Ijcxz:
-            address = (uint_fast32_t) ud_obj.pc + op0->lval.sbyte;
+            address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, op0->lval.sbyte);
             SR_get_label(cLabel, address);
             *plast = 1;
             if (ud_obj.mnemonic == UD_Ijcxz)
@@ -554,6 +757,16 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             R16_OUT("call x86_bcd16 $, %u\n", (ud_obj.mnemonic == UD_Idaa) ? 0u : (ud_obj.mnemonic == UD_Idas) ? 1u : (ud_obj.mnemonic == UD_Iaaa) ? 2u : 3u);
             return 1;
 
+        case UD_Iverr:
+        case UD_Iverw:
+            // an NE: whether the selector is one to read (write) through, in
+            // ZF, from the runtime's descriptors (x86_verify16 $, selector,
+            // 0 verr | 1 verw)
+            if (!ne_mode) return 0;
+            if (!r16_read(r16_out, "tmp1", op0)) return -1;
+            R16_OUT("call x86_verify16 $, tmp1, %u\n", (ud_obj.mnemonic == UD_Iverw) ? 1u : 0u);
+            return 1;
+
         case UD_Iint:
         case UD_Iint3:
             R16_OUT("call x86_int16 $, %u\n", (ud_obj.mnemonic == UD_Iint3) ? 3u : (unsigned int)op0->lval.ubyte);
@@ -585,13 +798,18 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
 
         case UD_Ilds:
         case UD_Iles:
-            if (op0->type != UD_OP_REG || op1->type != UD_OP_MEM) return -1;
+        case UD_Ilfs:
+        case UD_Ilgs:
+        case UD_Ilss:
+            if (op0->type != UD_OP_REG || op1->type != UD_OP_MEM || op0->base < UD_R_AX || op0->base > UD_R_DI) return -1;
             r16_address(r16_out, "tmp3", op1);
             R16_OUT("load16z tmp1, tmp3, 1\n");
             R16_OUT("add tmp3, tmp3, 2\n");
             R16_OUT("load16z tmp2, tmp3, 1\n");
-            R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
-            r16_set_segment(r16_out, (ud_obj.mnemonic == UD_Ilds) ? UD_R_DS : UD_R_ES, "tmp2");
+            if (op0->base == UD_R_SP) R16_OUT("mov esp, tmp1\n");
+            else R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
+            r16_set_segment(r16_out, (ud_obj.mnemonic == UD_Ilds) ? UD_R_DS : (ud_obj.mnemonic == UD_Iles) ? UD_R_ES :
+                            (ud_obj.mnemonic == UD_Ilfs) ? UD_R_FS : (ud_obj.mnemonic == UD_Ilgs) ? UD_R_GS : UD_R_SS, "tmp2");
             return 1;
 
         case UD_Ilea:
@@ -648,6 +866,11 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 R16_OUT("call x86_string16 $, 0x%x\n", (unsigned int)(kind | (size << 4) | (rep << 8) | (seg << 12)));
                 return 1;
             }
+
+        case UD_Irol: case UD_Iror: case UD_Ircl: case UD_Ircr:
+        case UD_Ishl: case UD_Ishr: case UD_Isar:
+        case UD_Ishld: case UD_Ishrd:
+            return r16_shift(r16_out, flags_needed);
 
         default:
             return 0;

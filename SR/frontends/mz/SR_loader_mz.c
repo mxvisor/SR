@@ -58,7 +58,23 @@ static unsigned int rd16(const uint8_t *p)
     return p[0] | (p[1] << 8);
 }
 
+/* the base of a segment value: segment << 4 in real mode, the base of the
+ * selector for an NE (frontends/ne; 0xffffffff for a selector it has not) */
+uint_fast32_t SR_seg_base(uint_fast32_t segment)
+{
+    if (ne_mode) return SR_ne_selector_base(segment);
+    return (segment & 0xffff) << 4;
+}
+
+/* a code segment the far calls and jumps name; an NE has its code segments
+ * from the loader, and a far call names an import as well */
 int SR_real_mode_add_segment(uint_fast32_t segment)
+{
+    if (ne_mode) return 0;
+    return SR_real_mode_add_code_segment(segment);
+}
+
+int SR_real_mode_add_code_segment(uint_fast32_t segment)
 {
     unsigned int index, pos;
 
@@ -88,7 +104,7 @@ uint_fast32_t SR_real_mode_cs(uint_fast32_t address)
 
     for (index = num_segments; index != 0; index--)
     {
-        if ((segments[index - 1] << 4) <= address) return segments[index - 1];
+        if (SR_seg_base(segments[index - 1]) <= address) return segments[index - 1];
     }
     return real_mode_load_segment;
 }
@@ -254,6 +270,7 @@ int SR_real_mode_far_pointer_entries(void)
     unsigned int index, count, added = 0;
     uint_fast32_t start = section[0].start, size = section[0].size;
 
+    if (ne_mode) return SR_ne_far_pointer_entries();
     for (index = 0; index < num_reloc_sites; index++)
     {
         uint_fast32_t site = reloc_sites[index], segment, target, ofs;
@@ -355,7 +372,7 @@ int SR_real_mode_prologue_entries(void)
 
     for (index = 0; index < num_segments; index++)
     {
-        uint_fast32_t first = (segments[index] << 4), last = 0;
+        uint_fast32_t first = SR_seg_base(segments[index]), last = 0;
         output_data *output;
 
         if (first < start) continue;
@@ -379,7 +396,7 @@ int SR_real_mode_prologue_entries(void)
             if (output != NULL && output->type == OT_INSTRUCTION && output->ofs + output->len >= ofs) continue;
             if (!SR_real_mode_looks_like_code(ofs, segments[index])) continue;
 
-            if (getenv("SR_REAL16_TRACE") != NULL) fprintf(stderr, "real16: prologue at %04X:%04X\n", (unsigned int)segments[index], (unsigned int)(start + ofs - (segments[index] << 4)));
+            if (getenv("SR_REAL16_TRACE") != NULL) fprintf(stderr, "real16: prologue at %04X:%04X\n", (unsigned int)segments[index], (unsigned int)(start + ofs - SR_seg_base(segments[index])));
             SR_disassemble_add_address(0, start + ofs);
             added++;
         }

@@ -1171,7 +1171,7 @@ int SR_full_disassembly(void)
     {
         uint_fast32_t seg;
         fprintf(stderr, "real16: code segments:");
-        for (seg = 0; seg < 0x10000; seg++) if (SR_real_mode_cs(seg << 4) == seg) fprintf(stderr, " %04X", (unsigned int)seg);
+        for (seg = 0; seg < 0x10000; seg++) if (SR_seg_base(seg) != 0xffffffffu && SR_real_mode_cs(SR_seg_base(seg)) == seg) fprintf(stderr, " %04X", (unsigned int)seg);
         fprintf(stderr, "\n");
     }
 

@@ -270,6 +270,29 @@ static void read_cfg(void)
              * where the SDK's DOS runtime loads it). */
             real_mode_load_segment = strtoul(param, NULL, 0) & 0xffff;
         }
+        else if ( strcasecmp(str, "real_mode_vga") == 0 ) /* str equals "real_mode_vga" */
+        {
+            /* 16-bit code (frontends/mz, frontends/ne): every load and store of
+             * an instruction checks its linear address, and one in the VGA
+             * window (A0000h-AFFFFh) goes to the runtime (x86_vga16_read,
+             * x86_vga16_write): a program drawing in the planes of a VGA mode
+             * through its latches and its Map Mask.  No by default. */
+            if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
+            {
+                real_mode_vga = 1;
+            }
+            else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
+            {
+                real_mode_vga = 0;
+            }
+        }
+        else if ( strcasecmp(str, "ne_load_base") == 0 ) /* str equals "ne_load_base" */
+        {
+            /* An NE (frontends/ne): the linear address of its first segment; segment n
+             * is at this base plus (n - 1) * 64 KiB (0x110000 by default: above the
+             * real-mode megabyte and its HMA). */
+            ne_load_base = strtoul(param, NULL, 0) & 0xffff0000u;
+        }
         else if ( strcasecmp(str, "int_stub_table") == 0 ) /* str equals "int_stub_table" */
         {
             /* A table of the 256 three-byte stubs `int N / ret` (CD N C3), which a C
@@ -447,6 +470,8 @@ static void initialize_values(void)
 	int_stub_used = 0;
 	global_prefix[0] = 0;
 	real_mode_load_segment = 0x1020;
+	ne_load_base = 0x110000;
+	real_mode_vga = 0;
 	self_modifying_code = 0;
 	smc_list = NULL;
 	smc_count = 0;
@@ -480,7 +505,8 @@ int main (int argc, char *argv[])
 		}
 	}
 	platform_dos = !is_pe_file(input_name);
-	real_mode = platform_dos && SR_is_real_mode_file(input_name);
+	ne_mode = platform_dos && SR_is_ne_file(input_name);
+	real_mode = platform_dos && (ne_mode || SR_is_real_mode_file(input_name));
 
 	initialize_values();
 
@@ -539,7 +565,11 @@ int main (int argc, char *argv[])
 	write_log_time(stderr);
 	fprintf(stderr, "Loading EXE file...\n");
 
-	if (real_mode)
+	if (ne_mode)
+	{
+		ret = SR_LoadFile_NE(input_name);
+	}
+	else if (real_mode)
 	{
 		ret = SR_LoadFile_MZ(input_name);
 	}

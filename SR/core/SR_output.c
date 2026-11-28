@@ -664,6 +664,8 @@ int SR_write_output(const char *fname)
     if (real_mode)
     {
         if (SR_write_real16_targets(&EF)) return -4;
+        // an NE: the selectors and the image of its segments (frontends/ne)
+        if (ne_mode && SR_ne_write_output(EF.fout)) return -4;
 
         // the procedure of 0000:0000: it returns, which ends the chain of tail
         // calls in the native caller of the translated code (the runtime runs

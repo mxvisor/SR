@@ -962,6 +962,29 @@ static void SR_disassemble_get_memory_address(char *ostr, enum ll_regs madrreg, 
 
 // reads LR_TMP2:LR_TMP1 from memory
 // trashes LR_TMP3
+// real_mode_vga (SR.cfg): an access of 16-bit code to the VGA window (A0000h-AFFFFh) goes to the
+// runtime.  The address is checked into tmp18 (0: in the window); a read there is made by
+// x86_vga16_read into x86_vga16_value and the load reads that, a write is made by
+// x86_vga16_write and the store goes to x86_vga16_value.  Returns the register of the address
+// for the load or store (tmp19), or the operand's own without the key.
+static const char *r16_vga_access(char *cResult, const struct madr_result *res, const char *src, unsigned int size)
+{
+    if (!real_mode || !real_mode_vga || res->memreg == LR_NONE) return res->madr;
+
+    cResult += strlen(cResult);
+    sprintf(cResult, "sub tmp18, %s, 0xa0000\n"
+                     "lshr tmp18, tmp18, 16\n"
+                     "ifz tmp18\n", res->madr);
+    cResult += strlen(cResult);
+    if (src == NULL) sprintf(cResult, "call x86_vga16_read $, %s, %u\n", res->madr, size);
+    else sprintf(cResult, "call x86_vga16_write $, %s, %s, %u\n", res->madr, src, size);
+    cResult += strlen(cResult);
+    sprintf(cResult, "endif\n"
+                     "mov tmp19, x86_vga16_value\n"
+                     "cmovz tmp18, tmp19, tmp19, %s\n", res->madr);
+    return "tmp19";
+}
+
 static void SR_disassemble_read_mem_doubleword(char *cResult, const struct madr_result *res)
 {
     size_t len;
@@ -984,6 +1007,7 @@ static void SR_disassemble_read_mem_word(char *cResult, const struct madr_result
     dst != LR_TMPADR
 */
     size_t len;
+    const char *madr;
 
     if (dst == LR_TMPADR)
     {
@@ -996,7 +1020,8 @@ static void SR_disassemble_read_mem_word(char *cResult, const struct madr_result
 
 #define ADDRESULT(x, ...) sprintf(cResult, x, __VA_ARGS__); len = strlen(cResult); cResult += len;
 
-    ADDRESULT("load %s, %s, %i\n", LLREGSTR(dst), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+    madr = r16_vga_access(cResult, res, NULL, 4); cResult += strlen(cResult);
+    ADDRESULT("load %s, %s, %i\n", LLREGSTR(dst), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
 
 #undef ADDRESULT
 }
@@ -1014,6 +1039,7 @@ static void SR_disassemble_read_mem_halfword(char *cResult, const struct madr_re
         dst != LR_TMP0
     */
     size_t len;
+    const char *madr;
 
     if ((dst == LR_TMPADR) || (dst == LR_TMP0))
     {
@@ -1028,15 +1054,18 @@ static void SR_disassemble_read_mem_halfword(char *cResult, const struct madr_re
 
     if (mode == READ16TO32ZERO)
     {
-        ADDRESULT("load16z %s, %s, %i\n", LLREGSTR(dst), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 2); cResult += strlen(cResult);
+        ADDRESULT("load16z %s, %s, %i\n", LLREGSTR(dst), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
     }
     else if (mode == READ16TO32SIGN)
     {
-        ADDRESULT("load16s %s, %s, %i\n", LLREGSTR(dst), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 2); cResult += strlen(cResult);
+        ADDRESULT("load16s %s, %s, %i\n", LLREGSTR(dst), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
     }
     else
     {
-        ADDRESULT("load16z tmp0, %s, %i\n", res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 2); cResult += strlen(cResult);
+        ADDRESULT("load16z tmp0, %s, %i\n", madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
         ADDRESULT("and %s, %s, 0xffff0000\n", LLREGSTR(dst), LLREGSTR(dst))
         ADDRESULT("or %s, %s, tmp0\n", LLREGSTR(dst), LLREGSTR(dst))
     }
@@ -1060,6 +1089,7 @@ static void SR_disassemble_read_mem_byte(char *cResult, const struct madr_result
         dst != LR_TMP0
     */
     size_t len;
+    const char *madr;
 
     if ((dst == LR_TMPADR) || (dst == LR_TMP0))
     {
@@ -1075,33 +1105,39 @@ static void SR_disassemble_read_mem_byte(char *cResult, const struct madr_result
 
     if (mode == READ8TO32ZERO)
     {
-        ADDRESULT("load8z %s, %s, %i\n", LLREGSTR(dst), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 1); cResult += strlen(cResult);
+        ADDRESULT("load8z %s, %s, %i\n", LLREGSTR(dst), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
     }
     else if (mode == READ8TO32SIGN)
     {
-        ADDRESULT("load8s %s, %s, %i\n", LLREGSTR(dst), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 1); cResult += strlen(cResult);
+        ADDRESULT("load8s %s, %s, %i\n", LLREGSTR(dst), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
     }
     else if (mode == READ8TO16ZERO)
     {
-        ADDRESULT("load8z tmp0, %s, %i\n", res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 1); cResult += strlen(cResult);
+        ADDRESULT("load8z tmp0, %s, %i\n", madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
         ADDRESULT("and %s, %s, 0xffff0000\n", LLREGSTR(dst), LLREGSTR(dst))
         ADDRESULT("or %s, %s, tmp0\n", LLREGSTR(dst), LLREGSTR(dst))
     }
     else if (mode == READ8TO16SIGN)
     {
-        ADDRESULT("load8s tmp0, %s, %i\n", res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 1); cResult += strlen(cResult);
+        ADDRESULT("load8s tmp0, %s, %i\n", madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
         ADDRESULT("ins16 %s, %s, tmp0\n", LLREGSTR(dst), LLREGSTR(dst))
     }
     else if (mode == READ8TO8HIGH)
     {
-        ADDRESULT("load8z tmp0, %s, %i\n", res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 1); cResult += strlen(cResult);
+        ADDRESULT("load8z tmp0, %s, %i\n", madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
         ADDRESULT("and %s, %s, 0xffff00ff\n", LLREGSTR(dst), LLREGSTR(dst))
         ADDRESULT0("shl tmp0, tmp0, 8\n")
         ADDRESULT("or %s, %s, tmp0\n", LLREGSTR(dst), LLREGSTR(dst))
     }
     else
     {
-        ADDRESULT("load8z tmp0, %s, %i\n", res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, NULL, 1); cResult += strlen(cResult);
+        ADDRESULT("load8z tmp0, %s, %i\n", madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
         ADDRESULT("and %s, %s, 0xffffff00\n", LLREGSTR(dst), LLREGSTR(dst))
         ADDRESULT("or %s, %s, tmp0\n", LLREGSTR(dst), LLREGSTR(dst))
     }
@@ -1134,6 +1170,7 @@ static void SR_disassemble_write_mem_word(char *cResult, const struct madr_resul
         src != LR_TMPADR
     */
     size_t len;
+    const char *madr;
 
     if (src == LR_TMPADR)
     {
@@ -1146,7 +1183,8 @@ static void SR_disassemble_write_mem_word(char *cResult, const struct madr_resul
 
 #define ADDRESULT(x, ...) sprintf(cResult, (x), __VA_ARGS__); len = strlen(cResult); cResult += len;
 
-    ADDRESULT("store %s, %s, %i\n", LLREGSTR(src), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+    madr = r16_vga_access(cResult, res, LLREGSTR(src), 4); cResult += strlen(cResult);
+    ADDRESULT("store %s, %s, %i\n", LLREGSTR(src), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
 
 #undef ADDRESULT
 }
@@ -1157,6 +1195,7 @@ static void SR_disassemble_write_mem_halfword(char *cResult, const struct madr_r
         src != LR_TMPADR
     */
     size_t len;
+    const char *madr;
 
     if (src == LR_TMPADR)
     {
@@ -1169,7 +1208,8 @@ static void SR_disassemble_write_mem_halfword(char *cResult, const struct madr_r
 
 #define ADDRESULT(x, ...) sprintf(cResult, (x), __VA_ARGS__); len = strlen(cResult); cResult += len;
 
-    ADDRESULT("store16 %s, %s, %i\n", LLREGSTR(src), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+    madr = r16_vga_access(cResult, res, LLREGSTR(src), 2); cResult += strlen(cResult);
+    ADDRESULT("store16 %s, %s, %i\n", LLREGSTR(src), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
 
 #undef ADDRESULT
 }
@@ -1186,6 +1226,7 @@ static void SR_disassemble_write_mem_byte(char *cResult, const struct madr_resul
         src != LR_TMP0
     */
     size_t len;
+    const char *madr;
 
     if ((src == LR_TMPADR) || (src == LR_TMP0))
     {
@@ -1201,11 +1242,13 @@ static void SR_disassemble_write_mem_byte(char *cResult, const struct madr_resul
     if (mode == WRITE8HIGH)
     {
         ADDRESULT("lshr tmp0, %s, 8\n", LLREGSTR(src))
-        ADDRESULT("store8 tmp0, %s, %i\n", res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, "tmp0", 1); cResult += strlen(cResult);
+        ADDRESULT("store8 tmp0, %s, %i\n", madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
     }
     else
     {
-        ADDRESULT("store8 %s, %s, %i\n", LLREGSTR(src), res->madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
+        madr = r16_vga_access(cResult, res, LLREGSTR(src), 1); cResult += strlen(cResult);
+        ADDRESULT("store8 %s, %s, %i\n", LLREGSTR(src), madr, (res->align == 4)?4:( ((res->align == 2) || (res->align == -2))?2:1 ))
     }
 
 #undef ADDRESULT
@@ -2044,7 +2087,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             }
         }
 
-        int real16 = SR_llasm_real16(Entry, cur_ofs, decoded_length, cOutput, &last_instruction);
+        int real16 = SR_llasm_real16(Entry, cur_ofs, decoded_length, cOutput, &last_instruction, flags_to_write);
 
         if (real16 < 0)
         {

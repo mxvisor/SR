@@ -76,9 +76,12 @@ EXTERNAL_VARIABLE uint_fast32_t int_stub_section;
 EXTERNAL_VARIABLE uint_fast32_t int_stub_offset;
 EXTERNAL_VARIABLE int int_stub_used;                    // an instruction takes its address: the output has sr_int_stub
 EXTERNAL_VARIABLE char global_prefix[64];               // global_prefix (SR.cfg): put before every global name (alias) of the output
-EXTERNAL_VARIABLE int real_mode;                        // the input is a real-mode MZ executable of DOS (16-bit code, frontends/mz)
+EXTERNAL_VARIABLE int real_mode;                        // the input is a real-mode MZ executable of DOS (16-bit code, frontends/mz), or an NE (ne_mode)
+EXTERNAL_VARIABLE int ne_mode;                          // the input is an NE executable for DOS (16-bit protected mode, Borland's RTM; frontends/ne): real_mode too
 #define SR_UD_MODE (real_mode ? 16 : 32)              // udis86's mode: 16 for a real-mode input
 EXTERNAL_VARIABLE uint_fast32_t real_mode_load_segment; // real_mode_load_segment (SR.cfg): the segment the image is loaded at (default 0x1020)
+EXTERNAL_VARIABLE uint_fast32_t ne_load_base;           // ne_load_base (SR.cfg): the linear base of an NE's first segment (default 0x110000)
+EXTERNAL_VARIABLE int real_mode_vga;                    // real_mode_vga (SR.cfg): an access of 16-bit code to A0000h-AFFFFh goes to the runtime
 
 EXTERNAL_VARIABLE Pvoid_t import_list;
 
@@ -105,6 +108,15 @@ int SR_LoadFile_MZ(const char *fname);
 int SR_is_real_mode_file(const char *fname);
 uint_fast32_t SR_real_mode_cs(uint_fast32_t address);
 int SR_real_mode_add_segment(uint_fast32_t segment);
+int SR_real_mode_add_code_segment(uint_fast32_t segment);
+uint_fast32_t SR_seg_base(uint_fast32_t segment);
+uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel);
+int SR_LoadFile_NE(const char *fname);
+int SR_is_ne_file(const char *fname);
+uint_fast32_t SR_ne_selector_base(uint_fast32_t selector);
+int SR_ne_is_import(uint_fast32_t linear);
+int SR_ne_far_pointer_entries(void);
+int SR_ne_write_output(FILE *fmain);
 int SR_real_mode_far_pointer_entries(void);
 int SR_real_mode_prologue_entries(void);
 int SR_real_mode_looks_like_code(uint_fast32_t ofs, uint_fast32_t segment);
