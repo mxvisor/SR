@@ -79,6 +79,25 @@ EXTERNC void CCALL x86_cpuid(CPU)
         d = (uint32_t)cpuinfo[3];
 #elif defined(__i386__) || defined(__x86_64__)
         __cpuid_count(leaf, subleaf, a, b, c, d);
+#else
+        /* no cpuid instruction (arm64): a Pentium II, the processor of the
+         * games' time, with the MMX the recompiled code has.  Zeros would be a
+         * processor without even an FPU, and a game would run the code it
+         * keeps for a 486, never run on a PC host (a game's table of
+         * procedures then calls a routine the recompiler did not see) */
+        if (leaf == 0)
+        {
+                a = 1;                  /* the highest leaf */
+                b = 0x756e6547;         /* "GenuineIntel" */
+                d = 0x49656e69;
+                c = 0x6c65746e;
+        }
+        else if (leaf == 1)
+        {
+                a = 0x00000652;         /* family 6, model 5, stepping 2 */
+                d = 0x0183fbff;         /* FPU, TSC, CX8, CMOV, MMX, FXSR, ...; no SSE */
+        }
+        (void)subleaf;
 #endif
 
         (void)leaf; (void)subleaf;      /* unused where there is no cpuid instruction */
