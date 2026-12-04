@@ -606,14 +606,23 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
         queue_head = (queue_head + 1) % (count * 2);
         queued[i] = 0;
 
-        // a replaced region is not translated
-        if (section_replace_list_FindEntryEqual(Entry, regions[i]->begin_ofs) != NULL) continue;
+        if (section_replace_list_FindEntryEqual(Entry, regions[i]->begin_ofs) != NULL)
+        {
+            // a replaced region is not translated: what its successors ask for goes on to its
+            // predecessors (eflags lives through a call of the replacement). A replacement put between
+            // a cmp and its jb would otherwise leave the cmp without its flag, and the jb would read a
+            // stale one. A replacement that writes the flag itself only makes the predecessor's write
+            // needless
+            demand = (regions[i]->flags_to_write & FL_WEAK) ? 0 : (regions[i]->flags_to_write & FL_ALL);
+        }
+        else
+        {
+            SR_llasm_region_leftover = 0;
+            if (SR_disassemble_region_llasm(Entry, regions[i]) != 0) continue;
 
-        SR_llasm_region_leftover = 0;
-        if (SR_disassemble_region_llasm(Entry, regions[i]) != 0) continue;
-
-        // only the real flags are passed on
-        demand = (SR_llasm_region_leftover & FL_WEAK) ? 0 : (SR_llasm_region_leftover & FL_ALL);
+            // only the real flags are passed on
+            demand = (SR_llasm_region_leftover & FL_WEAK) ? 0 : (SR_llasm_region_leftover & FL_ALL);
+        }
         if (demand == 0) continue;
 
         // edges of the region i as a target
