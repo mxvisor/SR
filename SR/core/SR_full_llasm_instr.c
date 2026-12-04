@@ -5866,6 +5866,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 uint32_t address;
                 extrn_data *extrnadr;
                 int backward;
+                const char *count_reg;
 
                 last_instruction = 1;
 
@@ -5900,23 +5901,34 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     OUTPUT_ACTION("ACTION_LOOP_FORWARD\n");
                 }
 
-                OUTPUT_STRING("sub ecx, ecx, 1\n");
+                if (ud_obj.adr_mode == 16)
+                {
+                    OUTPUT_STRING("sub tmp3, ecx, 1\n");
+                    OUTPUT_STRING("ins16 ecx, ecx, tmp3\n");
+                    OUTPUT_STRING("and tmpcnd, ecx, 0xffff\n");
+                    count_reg = "tmpcnd";
+                }
+                else
+                {
+                    OUTPUT_STRING("sub ecx, ecx, 1\n");
+                    count_reg = "ecx";
+                }
 
                 if (ud_obj.mnemonic == UD_Iloope)
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
-                    OUTPUT_STRING("cmovz tmp1, tmp1, 0, ecx\n");
+                    OUTPUT_PARAMSTRING("cmovz tmp1, tmp1, 0, %s\n", count_reg);
                     OUTPUT_PARAMSTRING("ctcallnz tmp1, %s\n", cAddress);
                 }
                 else if (ud_obj.mnemonic == UD_Iloopne)
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
-                    OUTPUT_STRING("cmovz tmp1, tmp1, ecx, 0\n");
+                    OUTPUT_PARAMSTRING("cmovz tmp1, tmp1, %s, 0\n", count_reg);
                     OUTPUT_PARAMSTRING("ctcallnz tmp1, %s\n", cAddress);
                 }
                 else
                 {
-                    OUTPUT_PARAMSTRING("ctcallnz ecx, %s\n", cAddress);
+                    OUTPUT_PARAMSTRING("ctcallnz %s, %s\n", count_reg, cAddress);
                 }
 
                 SR_add_label(Entry, cur_ofs + decoded_length);
