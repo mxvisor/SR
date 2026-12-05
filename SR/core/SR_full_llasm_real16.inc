@@ -135,6 +135,16 @@ static void r16_pop(char *r16_out, const char *dst)
     r16_pop_n(r16_out, dst, 0);
 }
 
+// pop of a dword (the operand size prefix) into the 32-bit llasm register dst; trashes tmpadr
+static void r16_pop32(char *r16_out, const char *dst)
+{
+    R16_OUT("load tmpadr, x86_ss, 4\n");
+    R16_OUT("add tmpadr, tmpadr, esp\n");
+    R16_OUT("load %s, tmpadr, 1\n", dst);
+    R16_OUT("add esp, esp, 4\n");
+    R16_OUT("and esp, esp, 0xffff\n");
+}
+
 // a jump to the code at the linear address in the register reg (not tmp0)
 static void r16_dispatch(char *r16_out, const char *reg)
 {
@@ -314,6 +324,28 @@ static void r16_far_cs_const(char *r16_out, uint_fast32_t seg)
         R16_OUT("mov tmp1, 0x%x\n", (unsigned int)(seg & 0xffff));
         R16_OUT("store tmp1, x86_cs_sel, 4\n");
     }
+}
+
+// the value of an operand with the operand size prefix into the llasm register dst
+// (not tmpadr, tmp5): a 32-bit register, an immediate (sign-extended), a dword in
+// memory, or a segment register (zero-extended)
+static int r16_read32(char *r16_out, const char *dst, const ud_operand_t *op)
+{
+    if (op->type == UD_OP_REG && op->base >= UD_R_EAX && op->base <= UD_R_EDI)
+    {
+        R16_OUT("mov %s, %s\n", dst, X862LLSTR(op->base));
+    }
+    else if (op->type == UD_OP_IMM)
+    {
+        R16_OUT("mov %s, 0x%x\n", dst, (unsigned int)SR_disassemble_get_value(op, SIGN_EXTEND));
+    }
+    else if (op->type == UD_OP_MEM)
+    {
+        r16_address(r16_out, "tmpadr", op);
+        R16_OUT("load %s, tmpadr, 1\n", dst);
+    }
+    else return r16_read(r16_out, dst, op);
+    return 1;
 }
 
 // op, or for a 32-bit register (with the operand size prefix) its low word in *low
@@ -527,6 +559,14 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
     switch (ud_obj.mnemonic)
     {
         case UD_Ipush:
+            if (o32)
+            {
+                // a dword (66 50+r, 66 68, 66 6A, 66 FF /6, 66 0E...)
+                if (op0->type == UD_OP_REG && op0->base == UD_R_ESP) R16_OUT("mov tmp1, esp\n");
+                else if (!r16_read32(r16_out, "tmp1", op0)) return -1;
+                r16_push_n(r16_out, "tmp1", 1);
+                return 1;
+            }
             if (op0->type == UD_OP_REG && op0->base == UD_R_SP)
             {
                 // the 80286 pushes SP as it was before the push
@@ -537,6 +577,27 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             return 1;
 
         case UD_Ipop:
+            if (o32)
+            {
+                // a dword (66 58+r, 66 8F /0, 66 1F...); a segment register gets its low word
+                r16_pop32(r16_out, "tmp1");
+                if (op0->type == UD_OP_REG && op0->base >= UD_R_EAX && op0->base <= UD_R_EDI)
+                {
+                    if (op0->base == UD_R_ESP) R16_OUT("and esp, tmp1, 0xffff\n");
+                    else R16_OUT("mov %s, tmp1\n", X862LLSTR(op0->base));
+                }
+                else if (r16_is_segment(op0) && op0->base != UD_R_CS)
+                {
+                    r16_set_segment(r16_out, op0->base, "tmp1");
+                }
+                else if (op0->type == UD_OP_MEM)
+                {
+                    r16_address(r16_out, "tmpadr", op0);
+                    R16_OUT("store tmp1, tmpadr, 1\n");
+                }
+                else return -1;
+                return 1;
+            }
             r16_pop(r16_out, "tmp1");
             if (op0->type == UD_OP_REG && op0->base >= UD_R_AX && op0->base <= UD_R_DI)
             {
@@ -572,15 +633,37 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             r16_pop(r16_out, "tmp1"); R16_OUT("ins16 eax, eax, tmp1\n");
             return 1;
 
+        case UD_Ipushad:
+            // the registers as dwords (66 60)
+            R16_OUT("mov tmp2, esp\n");
+            r16_push_n(r16_out, "eax", 1); r16_push_n(r16_out, "ecx", 1); r16_push_n(r16_out, "edx", 1); r16_push_n(r16_out, "ebx", 1);
+            r16_push_n(r16_out, "tmp2", 1); r16_push_n(r16_out, "ebp", 1); r16_push_n(r16_out, "esi", 1); r16_push_n(r16_out, "edi", 1);
+            return 1;
+
+        case UD_Ipopad:
+            r16_pop32(r16_out, "edi");
+            r16_pop32(r16_out, "esi");
+            r16_pop32(r16_out, "ebp");
+            r16_pop32(r16_out, "tmp1");
+            r16_pop32(r16_out, "ebx");
+            r16_pop32(r16_out, "edx");
+            r16_pop32(r16_out, "ecx");
+            r16_pop32(r16_out, "eax");
+            return 1;
+
         case UD_Ipushfw:
-            // the flags the CPU keeps; bit 1 is always set, IF as the program sees it
+        case UD_Ipushfd:
+            // the flags the CPU keeps; bit 1 is always set, IF as the program sees it;
+            // pushfd (66 9C) as a dword with the upper word 0 (no AC or ID: a 386 without CPUID)
             R16_OUT("and tmp1, eflags, 0x0ed5\n");
             R16_OUT("or tmp1, tmp1, 0x0202\n");
-            r16_push(r16_out, "tmp1");
+            r16_push_n(r16_out, "tmp1", ud_obj.mnemonic == UD_Ipushfd);
             return 1;
 
         case UD_Ipopfw:
-            r16_pop(r16_out, "tmp1");
+        case UD_Ipopfd:
+            // popfd (66 9D): of the dword the low word
+            r16_pop_n(r16_out, "tmp1", ud_obj.mnemonic == UD_Ipopfd);
             R16_OUT("and tmp1, tmp1, 0x0dd5\n");
             R16_OUT("and eflags, eflags, 0xfffff22a\n");
             R16_OUT("or eflags, eflags, tmp1\n");
