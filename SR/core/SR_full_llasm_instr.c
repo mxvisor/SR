@@ -5370,16 +5370,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     extrn_data *extrnadr;
                     int backward;
 
-                    if (ud_obj.operand[0].size == 32)
+                    if (real_mode)
+                    {
+                        // 16-bit code: IP wraps in the 64 KiB of CS, as the code search has it
+                        address = (uint32_t) SR_real16_near_target((uint_fast32_t) ud_obj.pc, SR_real16_rel(&(ud_obj.operand[0])));
+                        backward = (address < (uint32_t) ud_obj.pc) ? 1 : 0;
+                    }
+                    else if (ud_obj.operand[0].size == 32)
                     {
                         backward = (ud_obj.operand[0].lval.sdword < 0)?1:0;
                         address = ud_obj.operand[0].lval.sdword + (uint32_t) ud_obj.pc;
-                    }
-                    else if (ud_obj.operand[0].size == 16)
-                    {
-                        // a near jump of 16-bit code
-                        backward = (ud_obj.operand[0].lval.sword < 0)?1:0;
-                        address = ud_obj.operand[0].lval.sword + (uint32_t) ud_obj.pc;
                     }
                     else
                     {

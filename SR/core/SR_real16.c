@@ -49,12 +49,22 @@ int32_t SR_real16_rel(const ud_operand_t *op)
     return op->lval.sword;
 }
 
+// a near target: IP wraps in the 64 KiB of CS (a rel16 of 9000h from offset 100h
+// is the signed -7000h, and goes to offset 9100h)
 uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel)
 {
-    uint_fast32_t base;
+    uint_fast32_t base, target;
 
-    if (!ne_mode) return pc + rel;
     base = SR_seg_base(SR_real_mode_cs(pc - 1));
+    if (!ne_mode)
+    {
+        // an MZ: the segment is the highest code segment known at or below the
+        // instruction; a target in its 64 KiB is taken as it is, and when the
+        // instruction is not in them, the segment is not known
+        target = pc + rel;
+        if (pc - 1 - base > 0xffff) return target;
+        if (target >= base && target - base <= 0xffff) return target;
+    }
     return base + ((pc - base + rel) & 0xffff);
 }
 
