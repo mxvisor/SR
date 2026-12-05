@@ -3248,5 +3248,155 @@ static void SR_llasm_helper_shxd_32(enum ud_mnemonic_code mnemonic, enum ll_regs
     SR_disassemble_set_flags_AZSP(pOutput, dst, LR_TMP3, 32, 0, mnemonic, flags);
 }
 
+// rcl, rcr of the size-bit value in LR_TMP1 (zero-extended) through CF; the result
+// is in LR_TMP1 (zero-extended)
+// value: the count masked to 5 bits, or -1 for the count in cl
+// sets CF (the last bit rotated out), OF (defined for a count of 1)
+// returns 0 when the count is a constant that rotates by nothing
+// trashes LR_TMP2, LR_TMP3, LR_TMP4, LR_TMP5, LR_TMP6
+static int SR_llasm_helper_rcx(enum ud_mnemonic_code mnemonic, unsigned int size, int value)
+{
+    uint_fast32_t flags;
+    int count;
+
+    flags = Tflags_to_write & (FL_CARRY | FL_OVERFLOW);
+
+    if (value >= 0)
+    {
+        // the rotation goes through size + 1 bits
+        count = value % (size + 1);
+        if (count == 0)
+        {
+            OUTPUT_STRING("; rotate by 0: no operation\n");
+            return 0;
+        }
+    }
+    else
+    {
+        count = 0;
+
+        OUTPUT_STRING("and tmp2, ecx, 0x1f\n");
+        if (size == 16)
+        {
+            OUTPUT_STRING("sub tmp3, tmp2, 17\n");
+            OUTPUT_STRING("cmovugt tmp2, 16, tmp2, tmp3, tmp2\n");
+        }
+        else if (size == 8)
+        {
+            OUTPUT_STRING("sub tmp3, tmp2, 18\n");
+            OUTPUT_STRING("cmovugt tmp2, 17, tmp2, tmp3, tmp2\n");
+            OUTPUT_STRING("sub tmp3, tmp2, 9\n");
+            OUTPUT_STRING("cmovugt tmp2, 8, tmp2, tmp3, tmp2\n");
+        }
+        // a count of 0 changes neither the value nor the flags
+        OUTPUT_STRING("ifnz tmp2\n");
+    }
+
+    // tmp6: CF before
+    OUTPUT_STRING("and tmp6, eflags, CF\n");
+
+    if (size < 32)
+    {
+        // tmp3: CF:value, size + 1 bits
+        OUTPUT_PARAMSTRING("shl tmp3, tmp6, %i\n", size);
+        OUTPUT_STRING("or tmp3, tmp3, tmp1\n");
+
+        if (count)
+        {
+            OUTPUT_PARAMSTRING("%s tmp4, tmp3, %i\n", (mnemonic == UD_Ircl) ? "shl" : "lshr", count);
+            OUTPUT_PARAMSTRING("%s tmp5, tmp3, %i\n", (mnemonic == UD_Ircl) ? "lshr" : "shl", size + 1 - count);
+        }
+        else
+        {
+            OUTPUT_PARAMSTRING("sub tmp5, %i, tmp2\n", size + 1);
+            OUTPUT_PARAMSTRING("%s tmp4, tmp3, tmp2\n", (mnemonic == UD_Ircl) ? "shl" : "lshr");
+            OUTPUT_PARAMSTRING("%s tmp5, tmp3, tmp5\n", (mnemonic == UD_Ircl) ? "lshr" : "shl");
+        }
+        OUTPUT_STRING("or tmp3, tmp4, tmp5\n");
+
+        // tmp4: CF after (bit size), tmp3: the value
+        OUTPUT_PARAMSTRING("lshr tmp4, tmp3, %i\n", size);
+        OUTPUT_STRING("and tmp4, tmp4, 1\n");
+        OUTPUT_PARAMSTRING("and tmp3, tmp3, 0x%x\n", (1u << size) - 1);
+    }
+    else
+    {
+        // a rotation of 33 bits by count = t + 1 (t: 0-31), with no shift by 32
+        if (count)
+        {
+            OUTPUT_PARAMSTRING("mov tmp2, %i\n", count - 1);
+        }
+        else
+        {
+            OUTPUT_STRING("sub tmp2, tmp2, 1\n");
+        }
+
+        if (mnemonic == UD_Ircl)
+        {
+            OUTPUT_STRING("shl tmp3, tmp1, tmp2\n");
+            OUTPUT_STRING("shl tmp3, tmp3, 1\n");
+            OUTPUT_STRING("shl tmp4, tmp6, tmp2\n");
+            OUTPUT_STRING("or tmp3, tmp3, tmp4\n");
+            OUTPUT_STRING("sub tmp5, 31, tmp2\n");
+            OUTPUT_STRING("lshr tmp5, tmp1, tmp5\n");
+            OUTPUT_STRING("and tmp4, tmp5, 1\n");
+            OUTPUT_STRING("lshr tmp5, tmp5, 1\n");
+            OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+        }
+        else
+        {
+            OUTPUT_STRING("lshr tmp3, tmp1, tmp2\n");
+            OUTPUT_STRING("and tmp4, tmp3, 1\n");
+            OUTPUT_STRING("lshr tmp3, tmp3, 1\n");
+            OUTPUT_STRING("sub tmp2, 31, tmp2\n");
+            OUTPUT_STRING("shl tmp5, tmp6, tmp2\n");
+            OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+            OUTPUT_STRING("shl tmp5, tmp1, tmp2\n");
+            OUTPUT_STRING("shl tmp5, tmp5, 1\n");
+            OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+        }
+    }
+
+    if (flags & FL_OVERFLOW)
+    {
+        if (mnemonic == UD_Ircl)
+        {
+            // the sign of the result xor CF after
+            OUTPUT_PARAMSTRING("lshr tmp5, tmp3, %i\n", size - 1);
+            OUTPUT_STRING("xor tmp5, tmp5, tmp4\n");
+        }
+        else
+        {
+            // the sign of the value xor CF before
+            OUTPUT_PARAMSTRING("lshr tmp5, tmp1, %i\n", size - 1);
+            OUTPUT_STRING("xor tmp5, tmp5, tmp6\n");
+        }
+        OUTPUT_STRING("and tmp5, tmp5, 1\n");
+        OUTPUT_STRING("cmovz tmp5, tmp5, 0, OF\n");
+    }
+
+    if (flags)
+    {
+        SR_disassemble_change_flags(pOutput, flags, 0, 0);
+    }
+    if (flags & FL_CARRY)
+    {
+        OUTPUT_STRING("or eflags, eflags, tmp4\n");
+    }
+    if (flags & FL_OVERFLOW)
+    {
+        OUTPUT_STRING("or eflags, eflags, tmp5\n");
+    }
+
+    OUTPUT_STRING("mov tmp1, tmp3\n");
+
+    if (value < 0)
+    {
+        OUTPUT_STRING("endif\n");
+    }
+
+    return 1;
+}
+
 #undef OUTPUT_PARAMSTRING
 #undef OUTPUT_STRING
