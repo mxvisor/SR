@@ -212,6 +212,7 @@ string[] instructions_float_list = [
     "FNSTSW_VOID",
     "FCHS_VOID",
     "FXCH_ST const",
+    "FCMOV_ST reg, const",
     "FILD_INT32 reg/const",
     "FLD_FLOAT reg/const",
     "FLD_ST const",
@@ -1905,14 +1906,19 @@ void compare_float_instr(int paramtype, int pop, param_struct paramvals0, bool l
             break;
     }
 
+    // C0 less, C3 equal, C3 | C2 | C0 unordered (a NaN), as x87_fcom_* of llasm_float.c
     string tmp2 = get_new_temporary_register();
     string tmp3 = get_new_temporary_register();
+    string tmp5 = get_new_temporary_register();
+    string tmp6 = get_new_temporary_register();
     string tmp4 = get_new_temporary_register();
     string dst = get_new_temporary_register();
 
     add_output_line(tmp2 ~ " = fcmp olt double " ~ src1 ~ ", " ~ src2);
     add_output_line(tmp3 ~ " = fcmp oeq double " ~ src1 ~ ", " ~ src2);
-    add_output_line(tmp4 ~ " = select i1 " ~ tmp3 ~ ", i32 " ~ to!string(0x4000) ~ ", i32 0");
+    add_output_line(tmp5 ~ " = fcmp uno double " ~ src1 ~ ", " ~ src2);
+    add_output_line(tmp6 ~ " = select i1 " ~ tmp5 ~ ", i32 " ~ to!string(0x4500) ~ ", i32 0");
+    add_output_line(tmp4 ~ " = select i1 " ~ tmp3 ~ ", i32 " ~ to!string(0x4000) ~ ", i32 " ~ tmp6);
     add_output_line(dst ~ " = select i1 " ~ tmp2 ~ ", i32 " ~ to!string(0x0100) ~ ", i32 " ~ tmp4);
 
     store_temporary_register_to_reg(dst, "st_sw_cond", last_reg_write0);
@@ -2491,6 +2497,14 @@ bool process_proc_body(string proc_name)
                 proc_instr_info[linenum].write_float_reg[0] = current_float_stack_top;
                 current_float_stack_top = (current_float_stack_top + 7) & 7;
                 proc_instr_info[linenum].write_float_reg[1] = current_float_stack_top;
+                break;
+            case "FCMOV_ST": // FCMOV_ST reg, const
+                // fcmovcc: ST(0) = ST(num) when the register is nonzero; the status word stays
+                proc_instr_info[linenum].write_float_reg[0] = current_float_stack_top;
+                // update list of used registers in procedure
+                used_reg_list["st_top"] = true;
+                used_float_reg_list[current_float_stack_top] = true;
+                used_float_reg_list[(current_float_stack_top + paramvals[1].ivalue) & 7] = true;
                 break;
             case "FXCH_ST": // FXCH_ST const
                 proc_instr_info[linenum].write_reg[0] = "st_sw_cond";
@@ -3393,6 +3407,22 @@ bool process_proc_body(string proc_name)
 
                     store_temporary_register_to_float_reg(dst, top, 0, current_float_stack_top, last_float_reg_write[0]);
                     store_temporary_register_to_reg("0", "st_sw_cond", last_reg_write[0]);
+                }
+                break;
+            case "FCMOV_ST": // FCMOV_ST reg, const
+                {
+                    string top = get_parameter_read_value(param_struct("reg", "st_top"));
+                    string condreg = get_parameter_read_value(paramvals[0]);
+                    int index = paramvals[1].ivalue;
+                    string src0 = get_float_reg_value(top, 0, current_float_stack_top);
+                    string src1 = get_float_reg_value(top, index, current_float_stack_top);
+                    string cond = get_new_temporary_register();
+                    string dst = get_new_temporary_register();
+
+                    add_output_line(cond ~ " = icmp ne i32 " ~ condreg ~ ", 0");
+                    add_output_line(dst ~ " = select i1 " ~ cond ~ ", double " ~ src1 ~ ", double " ~ src0);
+
+                    store_temporary_register_to_float_reg(dst, top, 0, current_float_stack_top, last_float_reg_write[0]);
                 }
                 break;
             case "FXCH_ST": // FXCH_ST const

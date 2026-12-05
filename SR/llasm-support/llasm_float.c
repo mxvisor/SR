@@ -1234,6 +1234,19 @@ EXTERNC void CCALL x87_fxch_st(CPU, int num)
     CLEAR_X87_FLAG(X87_C1);
 }
 
+/* FCMOVcc: ST(0) = ST(num) when cond (the condition of EFLAGS, which SR
+ * computes) is nonzero; C0, C2 and C3 stay. */
+EXTERNC void CCALL x87_fcmov_st(CPU, int cond, int num)
+{
+    uint32_t bit0 = 1u << st_top, bit1 = 1u << ((st_top + num) & 7);
+
+    CLEAR_X87_FLAG(X87_C1);
+    if (!cond) return;
+    ST0 = ST(num);
+    cpu->_st_i64[st_top] = cpu->_st_i64[(st_top + num) & 7];
+    cpu->_st_i64_valid = (cpu->_st_i64_valid & ~bit0) | ((cpu->_st_i64_valid & bit1) ? bit0 : 0);
+}
+
 /* FPATAN: ST(1) = atan2(ST(1), ST(0)), then pop. */
 EXTERNC void CCALL x87_fpatan_void(CPU)
 {

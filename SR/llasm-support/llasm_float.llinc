@@ -137,6 +137,7 @@ funcv x87_fucomp_st $, num
 funcv x87_fucompp_void $
 
 funcv x87_fxch_st $, num
+funcv x87_fcmov_st $, cond, num
 
 funcv x87_fyl2x_void $
 
@@ -552,6 +553,10 @@ endm
 
 macro FXCH_ST num
     call x87_fxch_st $, \num
+endm
+
+macro FCMOV_ST cond, num
+    call x87_fcmov_st $, \cond, \num
 endm
 
 
