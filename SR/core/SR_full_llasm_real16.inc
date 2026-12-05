@@ -671,8 +671,9 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
 
         case UD_Ienter:
             if (op1->lval.ubyte != 0) return -1;
-            r16_push(r16_out, "ebp");
-            R16_OUT("ins16 ebp, ebp, esp\n");
+            // o32 (66 C8): EBP is pushed as a dword and gets SP zero-extended
+            r16_push_n(r16_out, "ebp", o32);
+            R16_OUT(o32 ? "mov ebp, esp\n" : "ins16 ebp, ebp, esp\n");
             if (op0->lval.uword != 0)
             {
                 R16_OUT("sub esp, esp, %u\n", (unsigned int)op0->lval.uword);
@@ -682,6 +683,12 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
 
         case UD_Ileave:
             R16_OUT("and esp, ebp, 0xffff\n");
+            if (o32)
+            {
+                // 66 C9: EBP is popped as a dword
+                r16_pop32(r16_out, "ebp");
+                return 1;
+            }
             r16_pop(r16_out, "tmp1");
             R16_OUT("ins16 ebp, ebp, tmp1\n");
             return 1;
