@@ -6132,7 +6132,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         {
                             if (ud_obj.operand[1].base >= UD_R_AH && ud_obj.operand[1].base <= UD_R_BH)
                             {
-                                OUTPUT_PARAMSTRING("lshl tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[1].base));
+                                OUTPUT_PARAMSTRING("lshr tmp1, %s, 8\n", X862LLSTR(ud_obj.operand[1].base));
                                 OUTPUT_PARAMSTRING("call x86_mov_mem_reg_%i 0x%x, tmp1\n", ud_obj.operand[1].size, ud_obj.operand[0].lval.udword);
                             }
                             else
