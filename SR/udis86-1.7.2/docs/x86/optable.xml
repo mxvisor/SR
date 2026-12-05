@@ -5022,7 +5022,7 @@
         <def>
             <pfx>aso oso rexw rexr rexx rexb</pfx>
             <opc>0f bf</opc>
-            <opr>Gy Ew</opr>
+            <opr>Gv Ew</opr>
         </def>
     </instruction>
 
@@ -5064,7 +5064,7 @@
         <def>
             <pfx>aso oso rexw rexr rexx rexb</pfx>
             <opc>0f b7</opc>
-            <opr>Gy Ew</opr>
+            <opr>Gv Ew</opr>
         </def>
     </instruction>
 

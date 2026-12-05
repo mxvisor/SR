@@ -6519,7 +6519,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 {
                     if (ud_obj.operand[1].type == UD_OP_REG)
                     {
-                        if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
+                        if (ud_obj.operand[1].base >= UD_R_AX && ud_obj.operand[1].base <= UD_R_DI)
+                        {
+                            // movsx r16, r16 (0F BF without a 32-bit operand size) is mov r16, r16
+                            OUTPUT_PARAMSTRING("ins16 %s, %s, %s\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[1].base));
+                        }
+                        else if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
                         {
                             OUTPUT_PARAMSTRING("ext8s tmp1, %s\n", X862LLSTR(ud_obj.operand[1].base));
                             OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
@@ -6533,7 +6538,14 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[1].type == UD_OP_MEM)
                     {
-                        if (ud_obj.operand[1].size == 8)
+                        if (ud_obj.operand[1].size == 16)
+                        {
+                            // movsx r16, m16 is mov r16, m16
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_READ, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, X862LLREG(ud_obj.operand[0].base), READ16TO16);
+                        }
+                        else if (ud_obj.operand[1].size == 8)
                         {
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_READ, SIGN_EXTEND, &memadr);
 
@@ -6586,7 +6598,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 {
                     if (ud_obj.operand[1].type == UD_OP_REG)
                     {
-                        if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
+                        if (ud_obj.operand[1].base >= UD_R_AX && ud_obj.operand[1].base <= UD_R_DI)
+                        {
+                            // movzx r16, r16 (0F B7 without a 32-bit operand size) is mov r16, r16
+                            OUTPUT_PARAMSTRING("ins16 %s, %s, %s\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[1].base));
+                        }
+                        else if (ud_obj.operand[1].base >= UD_R_AL && ud_obj.operand[1].base <= UD_R_BL)
                         {
                             if (X862LLREG(ud_obj.operand[0].base) == X862LLREG(ud_obj.operand[1].base))
                             {
@@ -6609,7 +6626,14 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                     else if (ud_obj.operand[1].type == UD_OP_MEM)
                     {
-                        if (ud_obj.operand[1].size == 8)
+                        if (ud_obj.operand[1].size == 16)
+                        {
+                            // movzx r16, m16 is mov r16, m16
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_READ, ZERO_EXTEND, &memadr);
+
+                            SR_disassemble_read_mem_halfword(cOutput, &memadr, X862LLREG(ud_obj.operand[0].base), READ16TO16);
+                        }
+                        else if (ud_obj.operand[1].size == 8)
                         {
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], ud_obj.operand[0].base, MADR_READ, ZERO_EXTEND, &memadr);
 
