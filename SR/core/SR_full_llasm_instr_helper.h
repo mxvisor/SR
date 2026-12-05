@@ -3165,5 +3165,88 @@ static void SR_llasm_helper_sal_8(enum ud_mnemonic_code mnemonic, enum ll_regs d
     SR_disassemble_set_flags_AZSP(pOutput, dst, LR_TMP4, 8, dstshift, mnemonic, Tflags_to_write & ~FL_ADJUST);
 }
 
+// shld, shrd of 32 bits: dst = dst shifted by the count, filled from src
+// value: the count (1-31), or 0 when the count (1-31) is in LR_TMP1
+// sets CF (the last bit shifted out of dst), OF (a change of the sign bit;
+// defined for a count of 1), SF, ZF, PF; AF is undefined
+// dst, src != LR_TMP1, LR_TMP2, LR_TMP3 (src may be dst)
+// trashes LR_TMP1, LR_TMP2, LR_TMP3
+static void SR_llasm_helper_shxd_32(enum ud_mnemonic_code mnemonic, enum ll_regs dst, enum ll_regs src, uint32_t value)
+{
+    uint_fast32_t flags;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP1) | LR_MASK(LR_TMP2) | LR_MASK(LR_TMP3), dst, src, LR_NONE);
+
+    flags = Tflags_to_write & ~FL_ADJUST;
+    if ((value > 1) && !(flags & ~FL_OVERFLOW))
+    {
+        // OF is undefined for a count above 1
+        flags = 0;
+    }
+
+    if (flags)
+    {
+        SR_disassemble_change_flags(pOutput, flags, 0, 0);
+    }
+
+    if (flags & FL_CARRY)
+    {
+        if (mnemonic == UD_Ishld)
+        {
+            if (value)
+            {
+                OUTPUT_PARAMSTRING("lshr tmp3, %s, %i\n", LLREGSTR(dst), 32 - value);
+            }
+            else
+            {
+                OUTPUT_STRING("sub tmp3, 32, tmp1\n");
+                OUTPUT_PARAMSTRING("lshr tmp3, %s, tmp3\n", LLREGSTR(dst));
+            }
+        }
+        else
+        {
+            if (value)
+            {
+                OUTPUT_PARAMSTRING("lshr tmp3, %s, %i\n", LLREGSTR(dst), value - 1);
+            }
+            else
+            {
+                OUTPUT_STRING("sub tmp3, tmp1, 1\n");
+                OUTPUT_PARAMSTRING("lshr tmp3, %s, tmp3\n", LLREGSTR(dst));
+            }
+        }
+        OUTPUT_STRING("and tmp3, tmp3, CF\n");
+        OUTPUT_STRING("or eflags, eflags, tmp3\n");
+    }
+
+    if (flags & FL_OVERFLOW)
+    {
+        OUTPUT_PARAMSTRING("mov tmp3, %s\n", LLREGSTR(dst));
+    }
+
+    if (value)
+    {
+        OUTPUT_PARAMSTRING("%s tmp1, %s, %i\n", (mnemonic == UD_Ishld) ? "shl" : "lshr", LLREGSTR(dst), value);
+        OUTPUT_PARAMSTRING("%s tmp2, %s, %i\n", (mnemonic == UD_Ishld) ? "lshr" : "shl", LLREGSTR(src), 32 - value);
+    }
+    else
+    {
+        OUTPUT_STRING("sub tmp2, 32, tmp1\n");
+        OUTPUT_PARAMSTRING("%s tmp1, %s, tmp1\n", (mnemonic == UD_Ishld) ? "shl" : "lshr", LLREGSTR(dst));
+        OUTPUT_PARAMSTRING("%s tmp2, %s, tmp2\n", (mnemonic == UD_Ishld) ? "lshr" : "shl", LLREGSTR(src));
+    }
+    OUTPUT_PARAMSTRING("or %s, tmp1, tmp2\n", LLREGSTR(dst));
+
+    if (flags & FL_OVERFLOW)
+    {
+        OUTPUT_PARAMSTRING("xor tmp3, tmp3, %s\n", LLREGSTR(dst));
+        OUTPUT_STRING("and tmp3, tmp3, 0x80000000\n");
+        OUTPUT_STRING("cmovz tmp3, tmp3, 0, OF\n");
+        OUTPUT_STRING("or eflags, eflags, tmp3\n");
+    }
+
+    SR_disassemble_set_flags_AZSP(pOutput, dst, LR_TMP3, 32, 0, mnemonic, flags);
+}
+
 #undef OUTPUT_PARAMSTRING
 #undef OUTPUT_STRING

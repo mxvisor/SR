@@ -8755,31 +8755,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (ud_obj.operand[2].type == UD_OP_REG)
                         {
-                            if (flags_to_write)
-                            {
-                                fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
-                            }
-
+                            // a count of 0 (cl masked to 5 bits) changes neither the register nor the flags
                             OUTPUT_STRING("and tmp1, ecx, 0x1f\n");
                             OUTPUT_STRING("ifnz tmp1\n");
-
-                            OUTPUT_STRING("sub tmp2, 32, tmp1\n");
-
-                            if (ud_obj.mnemonic == UD_Ishld)
-                            {
-                                OUTPUT_PARAMSTRING("shl tmp1, %s, tmp1\n", X86REGSTR(ud_obj.operand[0].base));
-                                OUTPUT_PARAMSTRING("lshr tmp2, %s, tmp2\n", X86REGSTR(ud_obj.operand[1].base));
-                            }
-                            else
-                            {
-                                OUTPUT_PARAMSTRING("lshr tmp1, %s, tmp1\n", X86REGSTR(ud_obj.operand[0].base));
-                                OUTPUT_PARAMSTRING("shl tmp2, %s, tmp2\n", X86REGSTR(ud_obj.operand[1].base));
-                            }
-
-                            OUTPUT_PARAMSTRING("or %s, tmp1, tmp2\n", X86REGSTR(ud_obj.operand[0].base));
-
+                            SR_llasm_helper_shxd_32(ud_obj.mnemonic, X86322LLREG(ud_obj.operand[0].base), X86322LLREG(ud_obj.operand[1].base), 0);
                             OUTPUT_STRING("endif\n");
-
                         }
                         else if (ud_obj.operand[2].type == UD_OP_IMM)
                         {
@@ -8787,29 +8767,14 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                             value = SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0x1f;
 
-                            if (flags_to_write)
-                            {
-                                fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
-                            }
-
                             if (value == 0)
                             {
                                 flags_write = 0;
+                                OUTPUT_STRING("; shift by 0: no operation\n");
                             }
                             else
                             {
-                                if (ud_obj.mnemonic == UD_Ishld)
-                                {
-                                    OUTPUT_PARAMSTRING("shl tmp1, %s, %i\n", X86REGSTR(ud_obj.operand[0].base), value);
-                                    OUTPUT_PARAMSTRING("lshr tmp2, %s, %i\n", X86REGSTR(ud_obj.operand[1].base), 32 - value);
-                                }
-                                else
-                                {
-                                    OUTPUT_PARAMSTRING("lshr tmp1, %s, %i\n", X86REGSTR(ud_obj.operand[0].base), value);
-                                    OUTPUT_PARAMSTRING("shl tmp2, %s, %i\n", X86REGSTR(ud_obj.operand[1].base), 32 - value);
-                                }
-
-                                OUTPUT_PARAMSTRING("or %s, tmp1, tmp2\n", X86REGSTR(ud_obj.operand[0].base));
+                                SR_llasm_helper_shxd_32(ud_obj.mnemonic, X86322LLREG(ud_obj.operand[0].base), X86322LLREG(ud_obj.operand[1].base), value);
                             }
                         }
                     }
@@ -8858,55 +8823,26 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 {
                     uint32_t value;
 
-                    if (flags_to_write)
-                    {
-                        fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
-                    }
-
                     value = (ud_obj.operand[2].type == UD_OP_IMM) ? (SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0x1f) : 0;
 
                     if (ud_obj.operand[2].type == UD_OP_IMM && value == 0)
                     {
                         flags_write = 0;
+                        OUTPUT_STRING("; shift by 0: no operation\n");
                     }
                     else if (ud_obj.operand[2].type == UD_OP_REG || ud_obj.operand[2].type == UD_OP_IMM)
                     {
                         SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
-                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP4);
 
                         if (ud_obj.operand[2].type == UD_OP_REG)
                         {
-                            // the count is cl masked to 5 bits, a zero count leaves the memory as it is
+                            // a count of 0 (cl masked to 5 bits) changes neither the memory nor the flags
                             OUTPUT_STRING("and tmp1, ecx, 0x1f\n");
                             OUTPUT_STRING("ifnz tmp1\n");
-                            OUTPUT_STRING("sub tmp2, 32, tmp1\n");
-
-                            if (ud_obj.mnemonic == UD_Ishld)
-                            {
-                                OUTPUT_STRING("shl tmp1, tmp4, tmp1\n");
-                                OUTPUT_PARAMSTRING("lshr tmp2, %s, tmp2\n", X86REGSTR(ud_obj.operand[1].base));
-                            }
-                            else
-                            {
-                                OUTPUT_STRING("lshr tmp1, tmp4, tmp1\n");
-                                OUTPUT_PARAMSTRING("shl tmp2, %s, tmp2\n", X86REGSTR(ud_obj.operand[1].base));
-                            }
-                        }
-                        else
-                        {
-                            if (ud_obj.mnemonic == UD_Ishld)
-                            {
-                                OUTPUT_PARAMSTRING("shl tmp1, tmp4, %i\n", value);
-                                OUTPUT_PARAMSTRING("lshr tmp2, %s, %i\n", X86REGSTR(ud_obj.operand[1].base), 32 - value);
-                            }
-                            else
-                            {
-                                OUTPUT_PARAMSTRING("lshr tmp1, tmp4, %i\n", value);
-                                OUTPUT_PARAMSTRING("shl tmp2, %s, %i\n", X86REGSTR(ud_obj.operand[1].base), 32 - value);
-                            }
                         }
 
-                        OUTPUT_STRING("or tmp4, tmp1, tmp2\n");
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP4);
+                        SR_llasm_helper_shxd_32(ud_obj.mnemonic, LR_TMP4, X86322LLREG(ud_obj.operand[1].base), value);
                         SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP4);
 
                         if (ud_obj.operand[2].type == UD_OP_REG)
