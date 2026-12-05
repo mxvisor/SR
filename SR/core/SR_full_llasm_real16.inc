@@ -366,6 +366,14 @@ static void r16_far_target(char *r16_out, const char *sel, const char *off, cons
 // CS of a far call or jump to a constant selector (segment)
 static void r16_far_cs_const(char *r16_out, uint_fast32_t seg)
 {
+    if (real_mode_unreal && !ne_mode)
+    {
+        /* the base from the GDT while PE is on (the analysis took the base of
+         * real_mode_selector of SR.cfg), else segment << 4 */
+        R16_OUT("mov tmp1, 0x%x\n", (unsigned int)(seg & 0xffff));
+        R16_OUT("call x86_segment_unreal16 $, 1, tmp1\n");
+        return;
+    }
     R16_OUT("mov tmp1, 0x%x\n", (unsigned int)SR_seg_base(seg));
     R16_OUT("store tmp1, x86_cs, 4\n");
     if (ne_mode)

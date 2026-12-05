@@ -58,11 +58,19 @@ static unsigned int rd16(const uint8_t *p)
     return p[0] | (p[1] << 8);
 }
 
-/* the base of a segment value: segment << 4 in real mode, the base of the
+/* the base of a segment value: segment << 4 in real mode (or the base
+ * real_mode_selector of SR.cfg gives a selector), the base of the
  * selector for an NE (frontends/ne; 0xffffffff for a selector it has not) */
 uint_fast32_t SR_seg_base(uint_fast32_t segment)
 {
+    unsigned int index;
+
     if (ne_mode) return SR_ne_selector_base(segment);
+    // a selector of the unreal mode (real_mode_selector of SR.cfg)
+    for (index = 0; index < real_mode_num_selectors; index++)
+    {
+        if (real_mode_selectors[index][0] == (segment & 0xffff)) return real_mode_selectors[index][1];
+    }
     return (segment & 0xffff) << 4;
 }
 

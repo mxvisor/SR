@@ -302,6 +302,27 @@ static void read_cfg(void)
                 real_mode_unreal = 0;
             }
         }
+        else if ( strcasecmp(str, "real_mode_selector") == 0 ) /* str equals "real_mode_selector" */
+        {
+            /* With real_mode_unreal: "SELECTOR, BASE", may be repeated.  A far
+             * jump or call to a constant selector while PE is on (jmp 08h:label)
+             * goes to the base of its descriptor, which SR cannot read from the
+             * GDT the program builds: the base given here is the selector's
+             * for the analysis (SR_seg_base) instead of selector << 4.  The
+             * translated code loads CS through the runtime all the same. */
+            char *comma = strchr(param, ',');
+
+            if (comma != NULL && real_mode_num_selectors < SR_MAX_REAL_MODE_SELECTORS)
+            {
+                real_mode_selectors[real_mode_num_selectors][0] = strtoul(param, NULL, 0) & 0xffff;
+                real_mode_selectors[real_mode_num_selectors][1] = strtoul(comma + 1, NULL, 0);
+                real_mode_num_selectors++;
+            }
+            else
+            {
+                fprintf(stderr, "Warning: real_mode_selector: not \"SELECTOR, BASE\" or too many: %s\n", param);
+            }
+        }
         else if ( strcasecmp(str, "ne_load_base") == 0 ) /* str equals "ne_load_base" */
         {
             /* An NE (frontends/ne): the linear address of its first segment; segment n
@@ -489,6 +510,7 @@ static void initialize_values(void)
 	ne_load_base = 0x110000;
 	real_mode_vga = 0;
 	real_mode_unreal = 0;
+	real_mode_num_selectors = 0;
 	self_modifying_code = 0;
 	smc_list = NULL;
 	smc_count = 0;
@@ -536,6 +558,7 @@ int main (int argc, char *argv[])
 	if (int_stub_table) fprintf(stderr, "int stub table: yes\n");
 	if (global_prefix[0]) fprintf(stderr, "global prefix: %s\n", global_prefix);
 	if (self_modifying_code) fprintf(stderr, "self-modifying code: yes\n");
+	if (real_mode_num_selectors && !real_mode_unreal) fprintf(stderr, "Warning: real_mode_selector without real_mode_unreal\n");
 
 	input_name = NULL;
 	output_name = NULL;

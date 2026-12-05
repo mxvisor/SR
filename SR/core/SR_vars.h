@@ -83,6 +83,9 @@ EXTERNAL_VARIABLE int ne_mode;                          // the input is an NE ex
 EXTERNAL_VARIABLE uint_fast32_t real_mode_load_segment; // real_mode_load_segment (SR.cfg): the segment the image is loaded at (default 0x1020)
 EXTERNAL_VARIABLE uint_fast32_t ne_load_base;           // ne_load_base (SR.cfg): the linear base of an NE's first segment (default 0x110000)
 EXTERNAL_VARIABLE int real_mode_unreal;               // real_mode_unreal (SR.cfg): a load of a segment register of 16-bit code goes to the runtime (the base from the GDT while PE is on)
+#define SR_MAX_REAL_MODE_SELECTORS 16
+EXTERNAL_VARIABLE unsigned int real_mode_num_selectors;  // real_mode_selector (SR.cfg, repeated): selectors of the unreal mode's far jumps and calls
+EXTERNAL_VARIABLE uint_fast32_t real_mode_selectors[SR_MAX_REAL_MODE_SELECTORS][2]; // the selector and the base of its descriptor
 EXTERNAL_VARIABLE int real_mode_vga;                    // real_mode_vga (SR.cfg): an access of 16-bit code to A0000h-AFFFFh goes to the runtime
 
 EXTERNAL_VARIABLE Pvoid_t import_list;
