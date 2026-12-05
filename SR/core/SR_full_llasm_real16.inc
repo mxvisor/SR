@@ -299,25 +299,31 @@ static int r16_read(char *r16_out, const char *dst, const ud_operand_t *op)
     return 1;
 }
 
-// a segment register gets the 16-bit value in the llasm register src
-static void r16_set_segment(char *r16_out, enum ud_type seg, const char *src)
+/* a segment register gets the value in the llasm register src; is16: src holds
+ * a zero-extended 16-bit value already (else its low word is taken) */
+static void r16_set_segment(char *r16_out, enum ud_type seg, const char *src, int is16)
 {
     if (ne_mode)
     {
-        // the selector and its base, from the runtime's LDT
-        R16_OUT("and tmp5, %s, 0xffff\n", src);
-        R16_OUT("call x86_segment16 $, %u, tmp5\n", r16_segnum(seg));
+        // the selector and its base, from the runtime's LDT (the runtime takes the low word)
+        R16_OUT("call x86_segment16 $, %u, %s\n", r16_segnum(seg), src);
         return;
     }
     if (real_mode_unreal)
     {
         // the unreal mode: the base from the GDT while PE is on, else segment << 4
-        R16_OUT("and tmp5, %s, 0xffff\n", src);
-        R16_OUT("call x86_segment_unreal16 $, %u, tmp5\n", r16_segnum(seg));
+        R16_OUT("call x86_segment_unreal16 $, %u, %s\n", r16_segnum(seg), src);
         return;
     }
-    R16_OUT("and tmp5, %s, 0xffff\n", src);
-    R16_OUT("shl tmp5, tmp5, 4\n");
+    if (is16)
+    {
+        R16_OUT("shl tmp5, %s, 4\n", src);
+    }
+    else
+    {
+        R16_OUT("and tmp5, %s, 0xffff\n", src);
+        R16_OUT("shl tmp5, tmp5, 4\n");
+    }
     R16_OUT("store tmp5, %s, 4\n", r16_segvar(seg));
 }
 
@@ -612,7 +618,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 }
                 else if (r16_is_segment(op0) && op0->base != UD_R_CS)
                 {
-                    r16_set_segment(r16_out, op0->base, "tmp1");
+                    r16_set_segment(r16_out, op0->base, "tmp1", 0);
                 }
                 else if (op0->type == UD_OP_MEM)
                 {
@@ -630,7 +636,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             }
             else if (r16_is_segment(op0) && op0->base != UD_R_CS)
             {
-                r16_set_segment(r16_out, op0->base, "tmp1");
+                r16_set_segment(r16_out, op0->base, "tmp1", 1);
             }
             else if (op0->type == UD_OP_MEM)
             {
@@ -950,7 +956,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             {
                 // mov sreg, r32 (66 8E): the segment register gets the low word of the register
                 if (!r16_read(r16_out, "tmp1", r16_low_word(op1, &low))) return -1;
-                r16_set_segment(r16_out, op0->base, "tmp1");
+                r16_set_segment(r16_out, op0->base, "tmp1", 1);
                 return 1;
             }
             if (!ne_mode && op0->type == UD_OP_REG && op1->type == UD_OP_REG && (op0->base == UD_R_CR0 || op1->base == UD_R_CR0))
@@ -1010,7 +1016,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 else R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
             }
             r16_set_segment(r16_out, (ud_obj.mnemonic == UD_Ilds) ? UD_R_DS : (ud_obj.mnemonic == UD_Iles) ? UD_R_ES :
-                            (ud_obj.mnemonic == UD_Ilfs) ? UD_R_FS : (ud_obj.mnemonic == UD_Ilgs) ? UD_R_GS : UD_R_SS, "tmp2");
+                            (ud_obj.mnemonic == UD_Ilfs) ? UD_R_FS : (ud_obj.mnemonic == UD_Ilgs) ? UD_R_GS : UD_R_SS, "tmp2", 1);
             return 1;
 
         case UD_Ilgdt:
