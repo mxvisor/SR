@@ -9631,6 +9631,72 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             }
             break;
+        case UD_Ifcomi:
+        case UD_Ifcomip:
+        case UD_Ifucomi:
+        case UD_Ifucomip:
+            {
+                /* ZF,PF,CF - modified from the compare (unordered: all three), OF,SF,AF - cleared;
+                 * as fcom/fucom (FCOM_ST), whose C0, C2 and C3 (FNSTSW_VOID) are 8 bits above
+                 * CF, PF and ZF; unlike the CPU's, they stay in the status word */
+                const ud_operand_t *op;
+                int pop;
+
+                op = (ud_obj.operand[1].type != UD_NONE) ? &(ud_obj.operand[1]) : &(ud_obj.operand[0]);
+                if (op->type != UD_OP_REG || op->base < UD_R_ST0 || op->base > UD_R_ST7) break;
+                if (ud_obj.operand[1].type != UD_NONE && (ud_obj.operand[0].type != UD_OP_REG || ud_obj.operand[0].base != UD_R_ST0)) break;
+
+                pop = (ud_obj.mnemonic == UD_Ifcomip) || (ud_obj.mnemonic == UD_Ifucomip);
+
+                OUTPUT_PARAMSTRING("%s_ST %i\n", ((ud_obj.mnemonic == UD_Ifcomi) || (ud_obj.mnemonic == UD_Ifcomip)) ? (pop ? "FCOMP" : "FCOM") : (pop ? "FUCOMP" : "FUCOM"), X87REGNUM(op->base));
+                OUTPUT_STRING("FNSTSW_VOID\n");
+                OUTPUT_STRING("lshr tmp1, tmp0, 8\n");
+                OUTPUT_STRING("and tmp1, tmp1, CF | PF | ZF\n");
+                OUTPUT_STRING("and eflags, eflags, ~(CF|PF|AF|ZF|SF|OF)\n");
+                OUTPUT_STRING("or eflags, eflags, tmp1\n");
+            }
+            break;
+        case UD_Ifcmovb:
+        case UD_Ifcmove:
+        case UD_Ifcmovbe:
+        case UD_Ifcmovu:
+        case UD_Ifcmovnb:
+        case UD_Ifcmovne:
+        case UD_Ifcmovnbe:
+        case UD_Ifcmovnu:
+            {
+                /* no flags affected; ST(0) = ST(i) when the condition holds */
+                const ud_operand_t *op;
+
+                op = (ud_obj.operand[1].type != UD_NONE) ? &(ud_obj.operand[1]) : &(ud_obj.operand[0]);
+                if (op->type != UD_OP_REG || op->base < UD_R_ST0 || op->base > UD_R_ST7) break;
+
+                switch (ud_obj.mnemonic)
+                {
+                    case UD_Ifcmovb:
+                    case UD_Ifcmovnb:
+                        OUTPUT_STRING("and tmp1, eflags, CF\n");
+                        break;
+                    case UD_Ifcmove:
+                    case UD_Ifcmovne:
+                        OUTPUT_STRING("and tmp1, eflags, ZF\n");
+                        break;
+                    case UD_Ifcmovbe:
+                    case UD_Ifcmovnbe:
+                        OUTPUT_STRING("and tmp1, eflags, CF | ZF\n");
+                        break;
+                    default: // UD_Ifcmovu, UD_Ifcmovnu
+                        OUTPUT_STRING("and tmp1, eflags, PF\n");
+                        break;
+                }
+                if ((ud_obj.mnemonic == UD_Ifcmovnb) || (ud_obj.mnemonic == UD_Ifcmovne) || (ud_obj.mnemonic == UD_Ifcmovnbe) || (ud_obj.mnemonic == UD_Ifcmovnu))
+                {
+                    OUTPUT_STRING("cmovz tmp1, tmp1, 1, 0\n");
+                }
+
+                OUTPUT_PARAMSTRING("FCMOV_ST tmp1, %i\n", X87REGNUM(op->base));
+            }
+            break;
         case UD_Ifdivr:
         case UD_Ifsubr:
             {
