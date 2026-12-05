@@ -9194,6 +9194,56 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
+        case UD_Icmpxchg:
+        case UD_Ixadd:
+            {
+                /* OF,SF,ZF,AF,PF,CF - modified: cmpxchg as cmp eax, dest; xadd as add dest, src
+                 * a 32-bit destination (a register or memory) and a 32-bit source register
+                 * (lock: one thread, nothing to lock) */
+                enum ll_regs dstreg, srcreg;
+
+                if (ud_obj.operand[1].type != UD_OP_REG || ud_obj.operand[1].base < UD_R_EAX || ud_obj.operand[1].base > UD_R_EDI) break;
+                srcreg = X86322LLREG(ud_obj.operand[1].base);
+
+                // the destination's value into tmp2
+                if (ud_obj.operand[0].type == UD_OP_REG && ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
+                {
+                    dstreg = X86322LLREG(ud_obj.operand[0].base);
+                    OUTPUT_PARAMSTRING("mov tmp2, %s\n", LLREGSTR(dstreg));
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM && ud_obj.operand[0].size == 32)
+                {
+                    dstreg = LR_NONE;
+                    SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+                    SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP2);
+                }
+                else break;
+
+                if (ud_obj.mnemonic == UD_Icmpxchg)
+                {
+                    // the flags of cmp eax, dest; equal: dest = src, else eax = dest
+                    SR_llasm_helper_add_32(UD_Icmp, LR_TMP1, LR_EAX, LR_TMP2, 0);
+                    OUTPUT_PARAMSTRING("cmoveq eax, tmp2, tmp1, %s, tmp2\n", LLREGSTR(srcreg));
+                    OUTPUT_STRING("cmoveq eax, tmp2, eax, eax, tmp2\n");
+                }
+                else
+                {
+                    // tmp1 = dest + src with the flags of add; src = the old dest
+                    SR_llasm_helper_add_32(UD_Iadd, LR_TMP1, LR_TMP2, srcreg, 0);
+                    OUTPUT_PARAMSTRING("mov %s, tmp2\n", LLREGSTR(srcreg));
+                }
+
+                // the destination last (xadd eax, eax: the sum)
+                if (dstreg != LR_NONE)
+                {
+                    OUTPUT_PARAMSTRING("mov %s, tmp1\n", LLREGSTR(dstreg));
+                }
+                else
+                {
+                    SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP1);
+                }
+            }
+            break;
         case UD_Ixchg:
             {
                 /* no flags affected */
