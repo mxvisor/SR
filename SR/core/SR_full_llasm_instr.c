@@ -8462,6 +8462,129 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
+        case UD_Icmovo:
+        case UD_Icmovno:
+        case UD_Icmovb:
+        case UD_Icmovae:
+        case UD_Icmovz:
+        case UD_Icmovnz:
+        case UD_Icmovbe:
+        case UD_Icmova:
+        case UD_Icmovs:
+        case UD_Icmovns:
+        case UD_Icmovp:
+        case UD_Icmovnp:
+        case UD_Icmovl:
+        case UD_Icmovge:
+        case UD_Icmovle:
+        case UD_Icmovg:
+            {
+                /* no flags affected; the source is read whatever the condition
+                 * (a memory operand faults even when the move does not happen) */
+
+                int moveifzero;
+                const char *dst;
+
+                if (ud_obj.operand[0].type != UD_OP_REG) break;
+
+                // the source into tmp2: for a 16-bit destination with the upper half of the register
+                if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
+                {
+                    dst = X86REGSTR(ud_obj.operand[0].base);
+
+                    if (ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI)
+                    {
+                        OUTPUT_PARAMSTRING("mov tmp2, %s\n", X86REGSTR(ud_obj.operand[1].base));
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP2);
+                    }
+                    else break;
+                }
+                else if (ud_obj.operand[0].base >= UD_R_AX && ud_obj.operand[0].base <= UD_R_DI)
+                {
+                    dst = X862LLSTR(ud_obj.operand[0].base);
+
+                    if (ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].base >= UD_R_AX && ud_obj.operand[1].base <= UD_R_DI)
+                    {
+                        OUTPUT_PARAMSTRING("and tmp2, %s, 0xffff\n", X862LLSTR(ud_obj.operand[1].base));
+                    }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+                        SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP2, READ16TO32ZERO);
+                    }
+                    else break;
+
+                    OUTPUT_PARAMSTRING("and tmp3, %s, 0xffff0000\n", dst);
+                    OUTPUT_STRING("or tmp2, tmp2, tmp3\n");
+                }
+                else break;
+
+                // the condition into tmp1 (nonzero: the flag or flags set)
+                switch (ud_obj.mnemonic)
+                {
+                    case UD_Icmovo:
+                    case UD_Icmovno:
+                        OUTPUT_STRING("and tmp1, eflags, OF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovno);
+                        break;
+                    case UD_Icmovb:
+                    case UD_Icmovae:
+                        OUTPUT_STRING("and tmp1, eflags, CF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovae);
+                        break;
+                    case UD_Icmovz:
+                    case UD_Icmovnz:
+                        OUTPUT_STRING("and tmp1, eflags, ZF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovnz);
+                        break;
+                    case UD_Icmovbe:
+                    case UD_Icmova:
+                        OUTPUT_STRING("and tmp1, eflags, ZF | CF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmova);
+                        break;
+                    case UD_Icmovs:
+                    case UD_Icmovns:
+                        OUTPUT_STRING("and tmp1, eflags, SF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovns);
+                        break;
+                    case UD_Icmovp:
+                    case UD_Icmovnp:
+                        OUTPUT_STRING("and tmp1, eflags, PF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovnp);
+                        break;
+                    case UD_Icmovl:
+                    case UD_Icmovge:
+                        // SF != OF
+                        OUTPUT_STRING("lshr tmp1, eflags, OF_SHIFT - SF_SHIFT\n");
+                        OUTPUT_STRING("xor tmp1, tmp1, eflags\n");
+                        OUTPUT_STRING("and tmp1, tmp1, SF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovge);
+                        break;
+                    default: // UD_Icmovle, UD_Icmovg
+                        // ZF or SF != OF
+                        OUTPUT_STRING("lshr tmp1, eflags, SF_SHIFT - ZF_SHIFT\n");
+                        OUTPUT_STRING("lshr tmp3, eflags, OF_SHIFT - ZF_SHIFT\n");
+                        OUTPUT_STRING("xor tmp1, tmp1, tmp3\n");
+                        OUTPUT_STRING("or tmp1, tmp1, eflags\n");
+                        OUTPUT_STRING("and tmp1, tmp1, ZF\n");
+                        moveifzero = (ud_obj.mnemonic == UD_Icmovg);
+                        break;
+                }
+
+                if (moveifzero)
+                {
+                    OUTPUT_PARAMSTRING("cmovz tmp1, %s, tmp2, %s\n", dst, dst);
+                }
+                else
+                {
+                    OUTPUT_PARAMSTRING("cmovz tmp1, %s, %s, tmp2\n", dst, dst);
+                }
+            }
+            break;
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
