@@ -254,6 +254,11 @@ static void r16_push_cs(char *r16_out, int o32)
     {
         R16_OUT("load tmp5, x86_cs_sel, 4\n");
     }
+    else if (real_mode_unreal)
+    {
+        R16_OUT("call x86_segment_value16 $, 1\n");
+        R16_OUT("mov tmp5, tmp0\n");
+    }
     else
     {
         R16_OUT("load tmp5, x86_cs, 4\n");
@@ -277,6 +282,12 @@ static int r16_read(char *r16_out, const char *dst, const ud_operand_t *op)
             if (ne_mode)
             {
                 R16_OUT("load %s, %s, 4\n", dst, r16_selvar(op->base));
+            }
+            else if (real_mode_unreal)
+            {
+                // the value loaded last (a selector), while the base is the one of that load
+                R16_OUT("call x86_segment_value16 $, %u\n", r16_segnum(op->base));
+                R16_OUT("mov %s, tmp0\n", dst);
             }
             else
             {
@@ -789,9 +800,9 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 R16_OUT("load16z tmp1, tmp3, 1\n");
                 R16_OUT("add tmp3, tmp3, %d\n", o32 ? 4 : 2);
                 R16_OUT("load16z tmp2, tmp3, 1\n");
-                if (ne_mode)
+                if (ne_mode || real_mode_unreal)
                 {
-                    // the pushes before CS changes (x86_segment16 sets it)
+                    // the pushes before CS changes (x86_segment16, x86_segment_unreal16 set it)
                     r16_push_cs(r16_out, o32);
                     r16_push_return(r16_out, next, o32);
                     r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
