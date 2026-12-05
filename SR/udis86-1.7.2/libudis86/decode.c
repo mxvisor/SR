@@ -331,6 +331,8 @@ static int resolve_mnemonic( struct ud* u )
 static void
 decode_a(struct ud* u, struct ud_operand *op)
 {
+  op->_raw_ofs = u->inp_ctr;
+  op->_raw_len = (u->opr_mode == 16) ? 4 : 6;
   if (u->opr_mode == 16) {
     /* seg16:off16 */
     op->type = UD_OP_PTR;
@@ -423,6 +425,8 @@ decode_imm(struct ud* u, unsigned int size, struct ud_operand *op)
 {
   op->size = resolve_operand_size(u, size);
   op->type = UD_OP_IMM;
+  op->_raw_ofs = u->inp_ctr;
+  op->_raw_len = op->size / 8;
 
   switch (op->size) {
   case  8: op->lval.sbyte = inp_uint8(u);   break;
@@ -442,6 +446,8 @@ decode_imm(struct ud* u, unsigned int size, struct ud_operand *op)
 static void
 decode_mem_disp(struct ud* u, unsigned int size, struct ud_operand *op)
 {
+  op->_raw_ofs = u->inp_ctr;
+  op->_raw_len = size / 8;
   switch (size) {
   case 8:
     op->offset = 8;

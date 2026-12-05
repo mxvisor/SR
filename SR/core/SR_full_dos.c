@@ -124,15 +124,44 @@ int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t 
     return 0;
 }
 
-int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, extrn_data *extrn, int Entry, uint_fast32_t offset, int decoded_length)
+// the text of operand num (1 to 3) of ostr: from the comma before it (or the
+// start of the text, with the mnemonic) to the comma after it (or the end)
+static const char *SR_operand_text(const char *ostr, int num, const char **end)
+{
+    const char *start, *comma;
+
+    start = ostr;
+    for (; num > 1; num--)
+    {
+        comma = strchr(start, ',');
+        if (comma == NULL) return NULL;
+        start = comma + 1;
+    }
+
+    comma = strchr(start, ',');
+    *end = (comma != NULL) ? comma : (start + strlen(start));
+    return start;
+}
+
+// the first occurence of str in the text from start up to end, or NULL
+static const char *SR_find_in_operand(const char *start, const char *end, const char *str)
+{
+    const char *found;
+
+    found = strstr(start, str);
+    if ((found == NULL) || (found + strlen(str) > end)) return NULL;
+    return found;
+}
+
+int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, extrn_data *extrn, int Entry, uint_fast32_t offset)
 {
     char cbuf[32];
-    const char *str1, *str2;
+    const char *str1, *str2, *opstart, *opend;
     int *label_value;
     output_data *output;
     uint_fast32_t sec, ofs;
     intptr_t length1;
-    int negative;
+    int negative, opnum;
 
     if (fixup->type == FT_SEGMENT)
     {
@@ -151,8 +180,18 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
         sprintf(cbuf, "0x%x", (unsigned int)(section[fixup->tsec].start + fixup->tofs));
     }
 
-    // find substring (must be exactly one occurence)
-    str1 = (char *)strstr(ostr, cbuf);
+    // the operand whose field the fixup is in (ud_obj is the instruction at offset);
+    // the value is looked for only in its text, where it is once
+    opnum = SR_ud_fixup_operand(&ud_obj, offset, fixup->sofs);
+    opstart = (opnum != 0) ? SR_operand_text(ostr, opnum, &opend) : NULL;
+    if (opstart == NULL)
+    {
+        fprintf(stderr, "Error: error converting fixup: %i - %s - %s (%i: 0x%x)\n", 3, ostr, cbuf, Entry, (unsigned int)offset);
+
+        return 1;
+    }
+
+    str1 = SR_find_in_operand(opstart, opend, cbuf);
     negative = 0;
     if (str1 == NULL && fixup->type != FT_SEGMENT && fixup->type != FT_IMAGEBASE)
     {
@@ -162,7 +201,7 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
         if (value & 0x80000000)
         {
             sprintf(cbuf, "-0x%x", (unsigned int)(0 - value));
-            str1 = (char *)strstr(ostr, cbuf);
+            str1 = SR_find_in_operand(opstart, opend, cbuf);
             negative = 1;
         }
     }
@@ -176,57 +215,10 @@ int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup,
 
     str2 = str1 + strlen(cbuf);
 
-    if ( strstr(str2, cbuf) != NULL )
+    if ( SR_find_in_operand(str2, opend, cbuf) != NULL )
     {
-        if ((decoded_length != 0) && ((fixup->type == FT_NORMAL) || (fixup->type == FT_SEGOFS32)))
-        {
-            // if two or more occurences in string, then do one's complement on searched data, and try searching for it
-
-            uint8_t *tmpbuf;
-            uint32_t *fixupofs;
-            fixup_data tmpfixup;
-            ud_t tmpud_obj;
-            int ret, decoded_length2;
-
-            tmpbuf = (uint8_t *) malloc(decoded_length + 4);
-            if (tmpbuf != NULL)
-            {
-                memcpy(tmpbuf, &(section[Entry].adr[offset]), decoded_length + 4);
-                fixupofs = (uint32_t *) &(tmpbuf[fixup->sofs - offset]);
-                *fixupofs = (*fixupofs - fixup->tofs) + ~fixup->tofs;
-                tmpfixup = *fixup;
-                tmpfixup.tofs = ~tmpfixup.tofs;
-
-                ud_init(&tmpud_obj);
-                ud_set_mode(&tmpud_obj, SR_UD_MODE);
-                ud_set_syntax(&tmpud_obj, UD_SYN_INTEL);
-                ud_set_input_buffer(&tmpud_obj, tmpbuf, decoded_length + 4);
-                ud_set_pc(&tmpud_obj, section[Entry].start + offset);
-
-                decoded_length2 = ud_disassemble(&tmpud_obj);
-
-                if (decoded_length2 != 0)
-                {
-                    ret = SR_disassemble_convert_fixup(ud_insn_asm(&tmpud_obj), dst, &tmpfixup, extrn, 0, 0, 0);
-
-                    free(tmpbuf);
-
-                    if (ret == 0) return 0;
-                }
-                else
-                {
-                    free(tmpbuf);
-                }
-            }
-        }
         fprintf(stderr, "Two string occurences in fixup: 0x%x, %i - 0x%x\n%s\n%s\n", (unsigned int)fixup->sofs, (unsigned int)fixup->tsec, (unsigned int)fixup->tofs, cbuf, ostr);
         return 2;
-    }
-
-    if (decoded_length == 0)
-    {
-        // if searching for one's complement of searched data, return it to original value
-        fixup->tofs = ~fixup->tofs;
     }
 
     // copy first part of the string

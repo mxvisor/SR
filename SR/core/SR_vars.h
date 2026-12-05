@@ -28,6 +28,7 @@
 #include <udis86.h>
 
 #include "SR_defs.h"
+#include "SR_disasm.h"
 
 #if defined(DEFINE_VARIABLES)
 	#define EXTERNAL_VARIABLE
@@ -143,7 +144,7 @@ output_data *SR_disassemble_offset_init_output(unsigned int SecNum, uint_fast32_
 void SR_disassemble_add_address(unsigned int Entry, uint32_t address);
 void SR_disassemble_align_fixup(const fixup_data *fixup);
 int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, extrn_data *extrn);
-int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, extrn_data *extrn, int Entry, uint_fast32_t offset, int decoded_length);
+int SR_disassemble_convert_fixup(const char *ostr, char *dst, fixup_data *fixup, extrn_data *extrn, int Entry, uint_fast32_t offset);
 int SR_disassemble_find_noret(uint_fast32_t address);
 
 extrn_data *SR_disassemble_find_proc(unsigned int Entry, uint_fast32_t address);

@@ -462,7 +462,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                     }
                     else
                     {
-                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset, decoded_length);
+                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset);
 
                         if (ret) return ret;
 
@@ -747,7 +747,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                     }
                     else
                     {
-                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset, decoded_length);
+                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset);
 
                         if (ret) return ret;
 
@@ -1034,7 +1034,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 
                         extrn = section_extrn_list_FindEntryEqual(fixup->tsec, fixup->tofs);
 
-                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResult, fixup, extrn, Entry, offset, decoded_length);
+                        ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResult, fixup, extrn, Entry, offset);
 
                         if (ret) return ret;
 
@@ -1389,7 +1389,7 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 
                             extrn = section_extrn_list_FindEntryEqual(fixup->tsec, fixup->tofs);
 
-                            ret = SR_disassemble_convert_fixup(cResPart, cResult, fixup, extrn, Entry, offset, decoded_length);
+                            ret = SR_disassemble_convert_fixup(cResPart, cResult, fixup, extrn, Entry, offset);
 
                             if (ret) return ret;
                         }
@@ -1487,17 +1487,17 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                                         return -52;
                                     }
 
-                                    ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset, decoded_length);
+                                    ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResPart, fixup, extrn, Entry, offset);
 
                                     if (ret) return ret;
 
-                                    ret = SR_disassemble_convert_fixup(cResPart, cResult, fixup2, extrn2, Entry, offset, decoded_length);
+                                    ret = SR_disassemble_convert_fixup(cResPart, cResult, fixup2, extrn2, Entry, offset);
 
                                     if (ret) return ret;
                                 }
                                 else
                                 {
-                                    ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResult, fixup, extrn, Entry, offset, decoded_length);
+                                    ret = SR_disassemble_convert_fixup(ud_insn_asm(&ud_obj), cResult, fixup, extrn, Entry, offset);
 
                                     if (ret) return ret;
                                 }

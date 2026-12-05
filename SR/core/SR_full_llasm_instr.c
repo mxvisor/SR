@@ -238,106 +238,6 @@ struct madr_result {
     enum ll_regs memreg;
 };
 
-static int SR_disassemble_fixup_operand(unsigned int Entry, const char *ostr, fixup_data *fixup, uint_fast32_t offset, int decoded_length)
-{
-    char cAdr[32];
-    const char *str1, *str2;
-    int num;
-
-    if (fixup->type == FT_SELFREL)
-    {
-        sprintf(cAdr, "0x%x", (unsigned int)(fixup->sofs + section[Entry].start + 4));
-    }
-    else if (fixup->type == FT_SEGMENT)
-    {
-        sprintf(cAdr, "0x%x", 0);
-    }
-    else
-    {
-        sprintf(cAdr, "0x%x", (unsigned int)(section[fixup->tsec].start + fixup->tofs));
-    }
-
-
-    // find substring (must be exactly one occurence)
-    str1 = (char *)strstr(ostr, cAdr);
-    if (str1 == NULL && fixup->type != FT_SEGMENT)
-    {
-        // udis86 prints a displacement above 0x7fffffff as a negative one: [eax-0x1433]
-        uint32_t value = (uint32_t) strtoul(cAdr, NULL, 16);
-
-        if (value & 0x80000000)
-        {
-            sprintf(cAdr, "-0x%x", (unsigned int)(0 - value));
-            str1 = (char *)strstr(ostr, cAdr);
-        }
-    }
-    if (str1 == NULL) return 0;
-
-    str2 = str1 + strlen(cAdr);
-
-    if ( strstr(str2, cAdr) != NULL )
-    {
-        if (decoded_length != 0)
-        {
-            // if two or more occurences in string, then do one's complement on searched data, and try searching for it
-
-            uint8_t *tmpbuf;
-            uint32_t *fixupofs;
-            fixup_data tmpfixup;
-            ud_t tmpud_obj;
-            int ret, decoded_length2;
-
-            tmpbuf = (uint8_t *) malloc(decoded_length + 4);
-            if (tmpbuf != NULL)
-            {
-                memcpy(tmpbuf, &(section[Entry].adr[offset]), decoded_length + 4);
-                fixupofs = (uint32_t *) &(tmpbuf[fixup->sofs - offset]);
-                *fixupofs = (*fixupofs - fixup->tofs) + ~fixup->tofs;
-                tmpfixup = *fixup;
-                tmpfixup.tofs = ~tmpfixup.tofs;
-
-                ud_init(&tmpud_obj);
-                ud_set_mode(&tmpud_obj, SR_UD_MODE);
-                ud_set_syntax(&tmpud_obj, UD_SYN_INTEL);
-                ud_set_input_buffer(&tmpud_obj, tmpbuf, decoded_length + 4);
-                ud_set_pc(&tmpud_obj, section[Entry].start + offset);
-
-                decoded_length2 = ud_disassemble(&tmpud_obj);
-
-                if (decoded_length2 != 0)
-                {
-                    ret = SR_disassemble_fixup_operand(Entry, ud_insn_asm(&tmpud_obj), &tmpfixup, 0, 0);
-
-                    free(tmpbuf);
-
-                    if (ret != 0) return ret;
-                }
-                else
-                {
-                    free(tmpbuf);
-                }
-            }
-        }
-        fprintf(stderr, "Two string occurences in fixup: 0x%x, %i - 0x%x\n%s\n%s\n", (unsigned int)fixup->sofs, (unsigned int)fixup->tsec, (unsigned int)fixup->tofs, cAdr, ostr);
-        return 0;
-    }
-
-    if (decoded_length == 0)
-    {
-        // if searching for one's complement of searched data, return it to original value
-        fixup->tofs = ~fixup->tofs;
-    }
-
-    num = 0;
-    while (str1 != ostr)
-    {
-        str1--;
-        if (*str1 == ',') num++;
-    }
-
-    return num + 1;
-}
-
 static void SR_get_fixup_label(char *cResult, const fixup_data *fixup, const extrn_data *extrn)
 {
     char cLabel[32];
@@ -1994,7 +1894,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
         {
             int i, j;
 
-            i = SR_disassemble_fixup_operand(Entry, ud_insn_asm(&ud_obj), fixup1, cur_ofs, decoded_length);
+            i = SR_ud_fixup_operand(&ud_obj, cur_ofs, fixup1->sofs);
 
             if (i == 0)
             {
@@ -2008,7 +1908,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             if (fixup2 != NULL)
             {
-                j = SR_disassemble_fixup_operand(Entry, ud_insn_asm(&ud_obj), fixup2, cur_ofs, decoded_length);
+                j = SR_ud_fixup_operand(&ud_obj, cur_ofs, fixup2->sofs);
 
                 if (j == 0 || j == i)
                 {

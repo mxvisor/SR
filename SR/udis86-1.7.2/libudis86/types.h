@@ -158,6 +158,12 @@ struct ud_operand {
    */
   uint64_t        _legacy; /* this will be removed in 1.8 */
   uint8_t         _oprcode;
+  /*
+   * SR: where the operand's field (displacement, immediate, far pointer)
+   * lies in the instruction: its first byte and its length, 0 if none
+   */
+  uint8_t         _raw_ofs;
+  uint8_t         _raw_len;
 };
 
 /* -----------------------------------------------------------------------------
