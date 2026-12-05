@@ -670,10 +670,32 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             return 1;
 
         case UD_Ienter:
-            if (op1->lval.ubyte != 0) return -1;
-            // o32 (66 C8): EBP is pushed as a dword and gets SP zero-extended
-            r16_push_n(r16_out, "ebp", o32);
-            R16_OUT(o32 ? "mov ebp, esp\n" : "ins16 ebp, ebp, esp\n");
+            {
+                // o32 (66 C8): EBP is pushed as a dword and gets SP zero-extended.
+                // A nesting level L (mod 32): L-1 frame pointers of the enclosing
+                // frames (words or dwords from BP down, on the 16-bit stack) and
+                // the new frame pointer are pushed too.
+                unsigned int level = op1->lval.ubyte & 31, i;
+
+                r16_push_n(r16_out, "ebp", o32);
+                if (level > 0)
+                {
+                    R16_OUT("mov tmp2, esp\n");
+                    if (level > 1) R16_OUT("and tmp3, ebp, 0xffff\n");
+                    for (i = 1; i < level; i++)
+                    {
+                        R16_OUT("sub tmp3, tmp3, %d\n", o32 ? 4 : 2);
+                        R16_OUT("and tmp3, tmp3, 0xffff\n");
+                        R16_OUT("load tmpadr, x86_ss, 4\n");
+                        R16_OUT("add tmpadr, tmpadr, tmp3\n");
+                        R16_OUT("%s tmp1, tmpadr, 1\n", o32 ? "load" : "load16z");
+                        r16_push_n(r16_out, "tmp1", o32);
+                    }
+                    r16_push_n(r16_out, "tmp2", o32);
+                    R16_OUT(o32 ? "mov ebp, tmp2\n" : "ins16 ebp, ebp, tmp2\n");
+                }
+                else R16_OUT(o32 ? "mov ebp, esp\n" : "ins16 ebp, ebp, esp\n");
+            }
             if (op0->lval.uword != 0)
             {
                 R16_OUT("sub esp, esp, %u\n", (unsigned int)op0->lval.uword);
