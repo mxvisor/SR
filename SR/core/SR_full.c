@@ -528,9 +528,8 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
         output = section_output_list_FindEntryEqual(Entry, regions[i]->end_ofs);
         if (output == NULL || output->type != OT_INSTRUCTION) continue;
 
-        ud_set_input_buffer(&ud_obj, &(section[Entry].adr[output->ofs]), output->len + 1);
-        ud_set_pc(&ud_obj, section[Entry].start + output->ofs);
-        decoded = ud_disassemble(&ud_obj);
+        SR_ud_set_input(&ud_obj, &(section[Entry].adr[output->ofs]), output->len + 1, section[Entry].start + output->ofs);
+        decoded = SR_ud_decode(&ud_obj);
         if (decoded != (int)(output->len + 1)) continue;
 
         falls = 1;
@@ -734,11 +733,9 @@ static void handler_collect_insn(output_data *output, void *data)
     memset(insn, 0, sizeof(*insn));
     insn->reg = insn->pushreg = insn->ah = insn->stack_arg = insn->intno = -1;
 
-    ud_init(&u);
-    ud_set_mode(&u, SR_UD_MODE);
-    ud_set_input_buffer(&u, &(section[Entry].adr[output->ofs]), section[Entry].size - output->ofs);
-    ud_set_pc(&u, section[Entry].start + output->ofs);
-    if (ud_disassemble(&u) == 0) { collect->count--; return; }
+    SR_ud_init(&u, SR_UD_MODE);
+    SR_ud_set_input(&u, &(section[Entry].adr[output->ofs]), section[Entry].size - output->ofs, section[Entry].start + output->ofs);
+    if (SR_ud_decode(&u) == 0) { collect->count--; return; }
 
     insn->ofs = output->ofs;
     insn->mnemonic = u.mnemonic;
@@ -969,11 +966,9 @@ static void SR_check_code_fixup_as_memory(output_data *output, void *data)
     fixup = section_fixup_list_FindEntryEqualOrHigher(Entry, output->ofs);
     if (fixup == NULL || fixup->sofs >= output->ofs + output->len) return;
 
-    ud_init(&u);
-    ud_set_mode(&u, SR_UD_MODE);
-    ud_set_input_buffer(&u, &(section[Entry].adr[output->ofs]), section[Entry].size - output->ofs);
-    ud_set_pc(&u, section[Entry].start + output->ofs);
-    if (ud_disassemble(&u) == 0 || u.mnemonic == UD_Ilea) return;
+    SR_ud_init(&u, SR_UD_MODE);
+    SR_ud_set_input(&u, &(section[Entry].adr[output->ofs]), section[Entry].size - output->ofs, section[Entry].start + output->ofs);
+    if (SR_ud_decode(&u) == 0 || u.mnemonic == UD_Ilea) return;
 
     for (op = 0; op < 3; op++)
     {

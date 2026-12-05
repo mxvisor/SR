@@ -24,6 +24,52 @@
 
 #include "SR_disasm.h"
 
+// the names of the registers, from UD_R_AL on (udis86/libudis86/syn.c)
+extern const char* ud_reg_tab[];
+
+void SR_ud_init(ud_t *u, int mode)
+{
+    ud_init(u);
+    ud_set_mode(u, mode);
+    ud_set_syntax(u, UD_SYN_INTEL);
+}
+
+void SR_ud_set_input(ud_t *u, const uint8_t *buf, size_t len, uint_fast32_t pc)
+{
+    ud_set_input_buffer(u, buf, len);
+    ud_set_pc(u, pc);
+}
+
+unsigned int SR_ud_decode(ud_t *u)
+{
+    return ud_disassemble(u);
+}
+
+const char *SR_ud_text(const ud_t *u)
+{
+    return ud_insn_asm(u);
+}
+
+unsigned int SR_ud_len(const ud_t *u)
+{
+    return ud_insn_len(u);
+}
+
+uint_fast32_t SR_ud_address(const ud_t *u)
+{
+    return (uint_fast32_t) ud_insn_off(u);
+}
+
+const char *SR_ud_mnemonic_name(enum ud_mnemonic_code mnemonic)
+{
+    return ud_lookup_mnemonic(mnemonic);
+}
+
+const char *SR_ud_reg_name(enum ud_type reg)
+{
+    return ud_reg_tab[reg - UD_R_AL];
+}
+
 int SR_ud_fixup_operand(const ud_t *u, uint_fast32_t insn_ofs, uint_fast32_t fixup_ofs)
 {
     int i;

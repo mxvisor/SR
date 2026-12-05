@@ -294,12 +294,11 @@ int SR_real_mode_far_pointer_entries(void)
         output = section_output_list_FindEntryEqualOrLower(0, ofs);
         if (output != NULL && output->type == OT_INSTRUCTION && output->ofs + output->len >= ofs) continue;
 
-        ud_init(&ud);
-        ud_set_mode(&ud, 16);
-        ud_set_input_buffer(&ud, SR_CodeBase + ofs, size - ofs);
+        SR_ud_init(&ud, 16);
+        SR_ud_set_input(&ud, SR_CodeBase + ofs, size - ofs, 0);
         for (count = 0; count < 8; count++)
         {
-            if (ud_disassemble(&ud) == 0 || ud.mnemonic == UD_Iinvalid) break;
+            if (SR_ud_decode(&ud) == 0 || ud.mnemonic == UD_Iinvalid) break;
         }
         if (count < 8) continue;
 
@@ -321,10 +320,8 @@ int SR_real_mode_looks_like_code(uint_fast32_t ofs, uint_fast32_t segment)
     uint_fast32_t end = section[0].size, start = section[0].start;
     output_data *output;
 
-    ud_init(&ud);
-    ud_set_mode(&ud, 16);
-    ud_set_input_buffer(&ud, SR_CodeBase + ofs, end - ofs);
-    ud_set_pc(&ud, start + ofs);
+    SR_ud_init(&ud, 16);
+    SR_ud_set_input(&ud, SR_CodeBase + ofs, end - ofs, start + ofs);
     for (count = 0; count < 200; count++)
     {
         uint_fast32_t at = (uint_fast32_t) ud.pc - start;
@@ -334,7 +331,7 @@ int SR_real_mode_looks_like_code(uint_fast32_t ofs, uint_fast32_t segment)
             output = section_output_list_FindEntryEqual(0, at);
             if (output != NULL && output->type == OT_INSTRUCTION) return 1;
         }
-        if (ud_disassemble(&ud) == 0) return 0;
+        if (SR_ud_decode(&ud) == 0) return 0;
         switch (ud.mnemonic)
         {
             case UD_Iinvalid:

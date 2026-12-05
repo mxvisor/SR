@@ -476,9 +476,7 @@ static void initialize_values(void)
 	smc_list = NULL;
 	smc_count = 0;
 
-	ud_init(&ud_obj);
-	ud_set_mode(&ud_obj, SR_UD_MODE);
-	ud_set_syntax(&ud_obj, UD_SYN_INTEL);
+	SR_ud_init(&ud_obj, SR_UD_MODE);
 }
 
 int main (int argc, char *argv[])

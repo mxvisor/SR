@@ -89,7 +89,7 @@ int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t 
     const char *ostr, *str1;
     intptr_t length1;
 
-    ostr = ud_insn_asm(&ud_obj);
+    ostr = SR_ud_text(&ud_obj);
 
     str1 = (char *)strchr(ostr, ' ');
     if (str1 == NULL)
@@ -372,9 +372,7 @@ static int noret_analyse(uint32_t start, int depth)
     int sp = 0, nvisited = 0, steps = 0, terminated = 0;
     ud_t ud;
 
-    ud_init(&ud);
-    ud_set_mode(&ud, SR_UD_MODE);
-    ud_set_syntax(&ud, UD_SYN_INTEL);
+    SR_ud_init(&ud, SR_UD_MODE);
 
     stack[sp].address = start;
     stack[sp].ah = NORET_AH_UNKNOWN;
@@ -406,9 +404,8 @@ static int noret_analyse(uint32_t start, int depth)
                 return 0;
             }
 
-            ud_set_input_buffer(&ud, &(section[sec].adr[rel]), section[sec].size - rel);
-            ud_set_pc(&ud, cur.address);
-            length = ud_disassemble(&ud);
+            SR_ud_set_input(&ud, &(section[sec].adr[rel]), section[sec].size - rel, cur.address);
+            length = SR_ud_decode(&ud);
             if (length == 0) return 0;
             m = ud.mnemonic;
             cur.address += length;

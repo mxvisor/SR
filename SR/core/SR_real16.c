@@ -113,7 +113,7 @@ static void real16_smc_record(void)
         if (list == NULL) return;
         smc_writes = list;
     }
-    smc_writes[smc_writes_count].at = (uint_fast32_t) ud_obj.pc - ud_insn_len(&ud_obj);
+    smc_writes[smc_writes_count].at = (uint_fast32_t) ud_obj.pc - SR_ud_len(&ud_obj);
     smc_writes[smc_writes_count].disp = op->lval.uword;
     smc_writes[smc_writes_count].size = size;
     smc_writes_count++;
@@ -236,10 +236,9 @@ static void real16_switch_table(unsigned int Entry, uint_fast32_t offset)
         }
         if (base < 0)
         {
-            ud_init(&ud);
-            ud_set_mode(&ud, 16);
-            ud_set_input_buffer(&ud, &(section[Entry].adr[at]), prev->len + 1);
-            if (ud_disassemble(&ud) != 0 && ud.mnemonic == UD_Iadd && ud.operand[0].type == UD_OP_REG &&
+            SR_ud_init(&ud, 16);
+            SR_ud_set_input(&ud, &(section[Entry].adr[at]), prev->len + 1, 0);
+            if (SR_ud_decode(&ud) != 0 && ud.mnemonic == UD_Iadd && ud.operand[0].type == UD_OP_REG &&
                 ud.operand[0].base == op->base && ud.operand[1].type == UD_OP_IMM)
             {
                 base = ud.operand[1].lval.uword;
@@ -313,10 +312,9 @@ static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
 
         if (prev == NULL || prev->type != OT_INSTRUCTION) return;
         at = prev->ofs;
-        ud_init(&ud);
-        ud_set_mode(&ud, 16);
-        ud_set_input_buffer(&ud, &(section[Entry].adr[at]), prev->len + 1);
-        if (ud_disassemble(&ud) == 0) return;
+        SR_ud_init(&ud, 16);
+        SR_ud_set_input(&ud, &(section[Entry].adr[at]), prev->len + 1, 0);
+        if (SR_ud_decode(&ud) == 0) return;
 
         if (reg == UD_NONE)
         {
@@ -370,10 +368,9 @@ static void real16_dpmi_vector(unsigned int Entry, uint_fast32_t offset)
 
         if (prev == NULL || prev->type != OT_INSTRUCTION) break;
         at = prev->ofs;
-        ud_init(&ud);
-        ud_set_mode(&ud, 16);
-        ud_set_input_buffer(&ud, &(section[Entry].adr[at]), prev->len + 1);
-        if (ud_disassemble(&ud) == 0) break;
+        SR_ud_init(&ud, 16);
+        SR_ud_set_input(&ud, &(section[Entry].adr[at]), prev->len + 1, 0);
+        if (SR_ud_decode(&ud) == 0) break;
         if (ud.mnemonic == UD_Icall || ud.mnemonic == UD_Iint || ud.mnemonic == UD_Iret || ud.mnemonic == UD_Iretf || ud.mnemonic == UD_Ijmp) break;
         if (ud.mnemonic != UD_Imov || ud.operand[0].type != UD_OP_REG) continue;
         if (ud.operand[0].base == UD_R_DX && dx < 0 && ud.operand[1].type == UD_OP_IMM) dx = ud.operand[1].lval.uword;
@@ -404,10 +401,9 @@ static void real16_set_vector(unsigned int Entry, uint_fast32_t offset)
 
         if (prev == NULL || prev->type != OT_INSTRUCTION) break;
         at = prev->ofs;
-        ud_init(&ud);
-        ud_set_mode(&ud, 16);
-        ud_set_input_buffer(&ud, &(section[Entry].adr[at]), prev->len + 1);
-        if (ud_disassemble(&ud) == 0) break;
+        SR_ud_init(&ud, 16);
+        SR_ud_set_input(&ud, &(section[Entry].adr[at]), prev->len + 1, 0);
+        if (SR_ud_decode(&ud) == 0) break;
         if (ud.mnemonic == UD_Icall || ud.mnemonic == UD_Iint || ud.mnemonic == UD_Iret || ud.mnemonic == UD_Iretf || ud.mnemonic == UD_Ijmp) break;
 
         if (ud.mnemonic == UD_Imov && ud.operand[0].type == UD_OP_REG)
@@ -439,8 +435,7 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
     char cLabel[32];
     char cResult[256];
 
-    ud_set_input_buffer(&ud_obj, &(section[Entry].adr[offset]), section[Entry].size - offset);
-    ud_set_pc(&ud_obj, section[Entry].start + offset);
+    SR_ud_set_input(&ud_obj, &(section[Entry].adr[offset]), section[Entry].size - offset, section[Entry].start + offset);
 
     finished = 0;
 
@@ -479,7 +474,7 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
 
         if (output->type > 0) break;
 
-        decoded_length = ud_disassemble(&ud_obj);
+        decoded_length = SR_ud_decode(&ud_obj);
         if (decoded_length == 0) break;
 
         output = SR_disassemble_offset_init_output(Entry, offset, decoded_length);
@@ -583,7 +578,7 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
                 break;
         }
 
-        output->str = strdup((cResult[0] != 0) ? cResult : ud_insn_asm(&ud_obj));
+        output->str = strdup((cResult[0] != 0) ? cResult : SR_ud_text(&ud_obj));
         if (output->str == NULL) return 1;
 
         offset += decoded_length;

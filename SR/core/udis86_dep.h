@@ -83,7 +83,6 @@ EXTERNAL_VARIABLE uint_fast32_t flags_modified[MAX_MNEMONICS];
 
 EXTERNAL_VARIABLE int init_udis86_dep(void);
 
-extern const char* ud_reg_tab[];
 
 #undef EXTERNAL_VARIABLE
 

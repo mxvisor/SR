@@ -497,12 +497,11 @@ int SR_ne_far_pointer_entries(void)
         output = section_output_list_FindEntryEqualOrLower(0, ofs);
         if (output != NULL && output->type == OT_INSTRUCTION && output->ofs + output->len >= ofs) continue;
 
-        ud_init(&ud);
-        ud_set_mode(&ud, 16);
-        ud_set_input_buffer(&ud, SR_CodeBase + ofs, size - ofs);
+        SR_ud_init(&ud, 16);
+        SR_ud_set_input(&ud, SR_CodeBase + ofs, size - ofs, 0);
         for (count = 0; count < 8; count++)
         {
-            if (ud_disassemble(&ud) == 0 || ud.mnemonic == UD_Iinvalid) break;
+            if (SR_ud_decode(&ud) == 0 || ud.mnemonic == UD_Iinvalid) break;
         }
         if (count < 8) continue;
 

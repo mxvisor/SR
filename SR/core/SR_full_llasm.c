@@ -160,10 +160,9 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
         }
         else
         {
-            ud_set_input_buffer(&ud_obj, &(section[Entry].adr[cur_ofs]), output->len + 1);
-            ud_set_pc(&ud_obj, section[Entry].start + cur_ofs);
+            SR_ud_set_input(&ud_obj, &(section[Entry].adr[cur_ofs]), output->len + 1, section[Entry].start + cur_ofs);
 
-            ret = ud_disassemble(&ud_obj);
+            ret = SR_ud_decode(&ud_obj);
 
 
             if (ret == 0 || ret != output->len + 1)

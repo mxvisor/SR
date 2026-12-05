@@ -100,7 +100,7 @@ static int smc_disp[3];                 // the operand is a displacement: the ad
 
 
 /*
-#define X86REGSTR(x) ud_reg_tab[(x) - UD_R_AL]
+#define X86REGSTR(x) SR_ud_reg_name(x)
 #define X87REGNUM(x) ((x) - UD_R_ST0)
 #define LLREGSTR(x) ll_regs_str[(x)]
 
@@ -136,7 +136,7 @@ static INLINE const char *x862llstr(enum ud_type reg) PURE_FUNCTION;
 
 static INLINE int lltempreg(enum ll_regs reg) CONST_FUNCTION;
 
-static INLINE const char *x86regstr(enum ud_type reg) { return ud_reg_tab[reg - UD_R_AL]; }
+static INLINE const char *x86regstr(enum ud_type reg) { return SR_ud_reg_name(reg); }
 static INLINE int x87regnum(enum ud_type reg) { return reg - UD_R_ST0; }
 static INLINE const char *llregstr(enum ll_regs reg) { return ll_regs_str[reg]; }
 
@@ -1460,15 +1460,12 @@ static int SR_check_extended_value(unsigned int Entry, uint_fast32_t ofs, int si
     prev_output = section_output_list_FindEntryEqualOrLower(Entry, ofs - 1);
     if (prev_output == NULL) return 0;
 
-    ud_init(&ud_prev);
-    ud_set_mode(&ud_prev, SR_UD_MODE);
-    ud_set_syntax(&ud_prev, UD_SYN_INTEL);
+    SR_ud_init(&ud_prev, SR_UD_MODE);
 
-    ud_set_input_buffer(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1);
-    ud_set_pc(&ud_prev, section[Entry].start + prev_output->ofs);
+    SR_ud_set_input(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1, section[Entry].start + prev_output->ofs);
 
     prev_inst_ok = 0;
-    if ((prev_output->len + 1) == ud_disassemble(&ud_prev))
+    if ((prev_output->len + 1) == SR_ud_decode(&ud_prev))
     {
         prev_inst_ok = 1;
     }
@@ -1648,10 +1645,9 @@ static int SR_check_extended_value(unsigned int Entry, uint_fast32_t ofs, int si
             prev_output = section_output_list_FindEntryEqualOrLower(Entry, prev_output->ofs - 1);
             if (prev_output != NULL)
             {
-                ud_set_input_buffer(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1);
-                ud_set_pc(&ud_prev, section[Entry].start + prev_output->ofs);
+                SR_ud_set_input(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1, section[Entry].start + prev_output->ofs);
 
-                if ((prev_output->len + 1) == ud_disassemble(&ud_prev))
+                if ((prev_output->len + 1) == SR_ud_decode(&ud_prev))
                 {
                     prev_inst_ok = 1;
                 }
@@ -1807,7 +1803,7 @@ static int SR_smc_operands(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         if (k < 0)
         {
             SR_get_label(label, section[Entry].start + cur_ofs);
-            fprintf(stderr, "Error: self-modifying code: SR cannot read byte %i of %s from its copy - %s\n", i, label, ud_insn_asm(&ud_obj));
+            fprintf(stderr, "Error: self-modifying code: SR cannot read byte %i of %s from its copy - %s\n", i, label, SR_ud_text(&ud_obj));
             return 1;
         }
 
@@ -1838,7 +1834,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
     struct madr_result memadr;
 
     cur_ofs = output->ofs;
-    decoded_length = ud_insn_len(&ud_obj);
+    decoded_length = SR_ud_len(&ud_obj);
     last_instruction = 0;
     flags_write = *pflags_write;
     flags_read = *pflags_read;
@@ -2938,7 +2934,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             {
                 /* MMX: no flags affected; llasm_mmx.c does the work, mm0..mm7 are cpu->_mm */
                 char mmxop[24];
-                const char *mnemonic_name = ud_lookup_mnemonic(ud_obj.mnemonic);
+                const char *mnemonic_name = SR_ud_mnemonic_name(ud_obj.mnemonic);
                 unsigned int mmxi;
 
                 for (mmxi = 0; mnemonic_name[mmxi] != 0 && mmxi < 16; mmxi++)
@@ -5202,15 +5198,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         ud_t ud_prev;
 
-                        ud_init(&ud_prev);
-                        ud_set_mode(&ud_prev, SR_UD_MODE);
-                        ud_set_syntax(&ud_prev, UD_SYN_INTEL);
+                        SR_ud_init(&ud_prev, SR_UD_MODE);
 
-                        ud_set_input_buffer(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1);
-                        ud_set_pc(&ud_prev, section[Entry].start + prev_output->ofs);
+                        SR_ud_set_input(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1, section[Entry].start + prev_output->ofs);
 
                         prev_inst_ok = 0;
-                        if ((prev_output->len + 1) == ud_disassemble(&ud_prev))
+                        if ((prev_output->len + 1) == SR_ud_decode(&ud_prev))
                         {
                             prev_inst_ok = 1;
                         }
@@ -5266,10 +5259,9 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                                 prev_output = section_output_list_FindEntryEqualOrLower(Entry, prev_output->ofs - 1);
                                 if (prev_output != NULL)
                                 {
-                                    ud_set_input_buffer(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1);
-                                    ud_set_pc(&ud_prev, section[Entry].start + prev_output->ofs);
+                                    SR_ud_set_input(&ud_prev, &(section[Entry].adr[prev_output->ofs]), prev_output->len + 1, section[Entry].start + prev_output->ofs);
 
-                                    if ((prev_output->len + 1) == ud_disassemble(&ud_prev))
+                                    if ((prev_output->len + 1) == SR_ud_decode(&ud_prev))
                                     {
                                         prev_inst_ok = 1;
                                     }

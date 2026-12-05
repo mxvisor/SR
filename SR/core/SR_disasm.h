@@ -31,8 +31,23 @@
 #if !defined(_SR_DISASM_H_INCLUDED_)
 #define _SR_DISASM_H_INCLUDED_
 
+#include <stddef.h>
 #include <stdint.h>
 #include <udis86.h>
+
+// a decoder for code of the given mode (16 or 32 bits)
+void SR_ud_init(ud_t *u, int mode);
+// the bytes to decode, from buf; pc is the address of the first one
+void SR_ud_set_input(ud_t *u, const uint8_t *buf, size_t len, uint_fast32_t pc);
+// decodes the next instruction; its length, 0 at the end of the input
+unsigned int SR_ud_decode(ud_t *u);
+// the decoded instruction: its text (Intel syntax), length and address
+const char *SR_ud_text(const ud_t *u);
+unsigned int SR_ud_len(const ud_t *u);
+uint_fast32_t SR_ud_address(const ud_t *u);
+// the names of a mnemonic and of a register
+const char *SR_ud_mnemonic_name(enum ud_mnemonic_code mnemonic);
+const char *SR_ud_reg_name(enum ud_type reg);
 
 // the operand (1 to 3) whose field (displacement, immediate, far pointer)
 // holds the byte at fixup_ofs, of the instruction at insn_ofs; 0 if none
