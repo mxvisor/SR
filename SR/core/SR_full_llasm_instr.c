@@ -2809,6 +2809,26 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             OUTPUT_STRING("or eflags, eflags, tmp2\n");
                         }
                     }
+                    else if (ud_obj.operand[1].type == UD_OP_MEM && ud_obj.operand[1].size == 32)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[1]), fixup[1], extrn[1], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP1);
+
+                        if (flags_to_write & FL_ZERO)
+                        {
+                            SR_disassemble_change_flags(pOutput, flags_to_write, 0, 0);
+                        }
+
+                        OUTPUT_STRING("ctlz tmp2, tmp1\n");
+                        OUTPUT_PARAMSTRING("sub %s, 31, tmp2\n", X86REGSTR(ud_obj.operand[0].base));
+
+                        if (flags_to_write & FL_ZERO)
+                        {
+                            OUTPUT_STRING("and tmp3, tmp2, 0x20\n");
+                            OUTPUT_STRING("shl tmp3, tmp3, ZF_SHIFT - 5\n");
+                            OUTPUT_STRING("or eflags, eflags, tmp3\n");
+                        }
+                    }
                 }
             }
             break;
@@ -3648,8 +3668,22 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 {
                     if (ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI)
                     {
-                        if (ud_obj.operand[1].type == UD_OP_REG)
+                        if (ud_obj.operand[1].type == UD_OP_REG && ud_obj.operand[1].size == 32)
                         {
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x1f\n", X86REGSTR(ud_obj.operand[1].base));
+
+                            if (flags_to_write & FL_CARRY)
+                            {
+                                SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
+
+                                OUTPUT_PARAMSTRING("lshr tmp4, %s, tmp2\n", X86REGSTR(ud_obj.operand[0].base));
+                                OUTPUT_STRING("and tmp4, tmp4, CF\n");
+                                OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                            }
+
+                            OUTPUT_STRING("mov tmp4, 0x1\n");
+                            OUTPUT_STRING("shl tmp4, tmp4, tmp2\n");
+                            OUTPUT_PARAMSTRING("or %s, %s, tmp4\n", X86REGSTR(ud_obj.operand[0].base), X86REGSTR(ud_obj.operand[0].base));
                         }
                         else if (ud_obj.operand[1].type == UD_OP_IMM)
                         {
@@ -8729,7 +8763,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                             OUTPUT_STRING("and tmp1, ecx, 0x1f\n");
                             OUTPUT_STRING("ifnz tmp1\n");
 
-                            OUTPUT_STRING("sub tmp2, 32, ecx\n");
+                            OUTPUT_STRING("sub tmp2, 32, tmp1\n");
 
                             if (ud_obj.mnemonic == UD_Ishld)
                             {
@@ -8815,6 +8849,69 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                             OUTPUT_STRING("or tmp1, tmp1, tmp2\n");
                             OUTPUT_PARAMSTRING("ins16 %s, %s, tmp1\n", X862LLSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[0].base));
+                        }
+                    }
+                }
+                else if (ud_obj.operand[0].type == UD_OP_MEM && ud_obj.operand[0].size == 32 &&
+                         ud_obj.operand[1].type == UD_OP_REG &&
+                         ud_obj.operand[1].base >= UD_R_EAX && ud_obj.operand[1].base <= UD_R_EDI)
+                {
+                    uint32_t value;
+
+                    if (flags_to_write)
+                    {
+                        fprintf(stderr, "Error: flags not calculated - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+                    }
+
+                    value = (ud_obj.operand[2].type == UD_OP_IMM) ? (SR_disassemble_get_value(&(ud_obj.operand[2]), ZERO_EXTEND) & 0x1f) : 0;
+
+                    if (ud_obj.operand[2].type == UD_OP_IMM && value == 0)
+                    {
+                        flags_write = 0;
+                    }
+                    else if (ud_obj.operand[2].type == UD_OP_REG || ud_obj.operand[2].type == UD_OP_IMM)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                        SR_disassemble_read_mem_word(cOutput, &memadr, LR_TMP4);
+
+                        if (ud_obj.operand[2].type == UD_OP_REG)
+                        {
+                            // the count is cl masked to 5 bits, a zero count leaves the memory as it is
+                            OUTPUT_STRING("and tmp1, ecx, 0x1f\n");
+                            OUTPUT_STRING("ifnz tmp1\n");
+                            OUTPUT_STRING("sub tmp2, 32, tmp1\n");
+
+                            if (ud_obj.mnemonic == UD_Ishld)
+                            {
+                                OUTPUT_STRING("shl tmp1, tmp4, tmp1\n");
+                                OUTPUT_PARAMSTRING("lshr tmp2, %s, tmp2\n", X86REGSTR(ud_obj.operand[1].base));
+                            }
+                            else
+                            {
+                                OUTPUT_STRING("lshr tmp1, tmp4, tmp1\n");
+                                OUTPUT_PARAMSTRING("shl tmp2, %s, tmp2\n", X86REGSTR(ud_obj.operand[1].base));
+                            }
+                        }
+                        else
+                        {
+                            if (ud_obj.mnemonic == UD_Ishld)
+                            {
+                                OUTPUT_PARAMSTRING("shl tmp1, tmp4, %i\n", value);
+                                OUTPUT_PARAMSTRING("lshr tmp2, %s, %i\n", X86REGSTR(ud_obj.operand[1].base), 32 - value);
+                            }
+                            else
+                            {
+                                OUTPUT_PARAMSTRING("lshr tmp1, tmp4, %i\n", value);
+                                OUTPUT_PARAMSTRING("shl tmp2, %s, %i\n", X86REGSTR(ud_obj.operand[1].base), 32 - value);
+                            }
+                        }
+
+                        OUTPUT_STRING("or tmp4, tmp1, tmp2\n");
+                        SR_disassemble_write_mem_word(cOutput, &memadr, LR_TMP4);
+
+                        if (ud_obj.operand[2].type == UD_OP_REG)
+                        {
+                            OUTPUT_STRING("endif\n");
                         }
                     }
                 }
