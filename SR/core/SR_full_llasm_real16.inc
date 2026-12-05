@@ -775,7 +775,15 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Imov:
             if (r16_is_segment(op0))
             {
-                if (!r16_read(r16_out, "tmp1", op1)) return -1;
+                ud_operand_t src = *op1;
+
+                // mov sreg, r32 (66 8E): the segment register gets the low word of the register
+                if (src.type == UD_OP_REG && src.base >= UD_R_EAX && src.base <= UD_R_EDI)
+                {
+                    src.base = (enum ud_type)(src.base - UD_R_EAX + UD_R_AX);
+                    src.size = 16;
+                }
+                if (!r16_read(r16_out, "tmp1", &src)) return -1;
                 r16_set_segment(r16_out, op0->base, "tmp1");
                 return 1;
             }
