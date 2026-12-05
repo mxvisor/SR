@@ -111,6 +111,7 @@ uint_fast32_t SR_real_mode_cs(uint_fast32_t address);
 int SR_real_mode_add_segment(uint_fast32_t segment);
 int SR_real_mode_add_code_segment(uint_fast32_t segment);
 uint_fast32_t SR_seg_base(uint_fast32_t segment);
+int32_t SR_real16_rel(const ud_operand_t *op);
 uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel);
 int SR_LoadFile_NE(const char *fname);
 int SR_is_ne_file(const char *fname);

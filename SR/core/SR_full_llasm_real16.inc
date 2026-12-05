@@ -721,7 +721,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             {
                 if (op0->type == UD_OP_JIMM)
                 {
-                    address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, (op0->size == 8) ? op0->lval.sbyte : op0->lval.sword);
+                    address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, SR_real16_rel(op0));
                 }
                 else
                 {
@@ -786,7 +786,7 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
 
                 if (op0->type == UD_OP_JIMM)
                 {
-                    int32_t rel = (op0->size == 8) ? op0->lval.sbyte : op0->lval.sword;
+                    int32_t rel = SR_real16_rel(op0);
                     address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, rel);
                     backward = rel < 0;
                 }
@@ -921,12 +921,18 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             if (r16_is_segment(op1))
             {
                 r16_read(r16_out, "tmp1", op1);
-                if (op0->type == UD_OP_REG)
+                if (op0->type == UD_OP_REG && op0->base >= UD_R_EAX && op0->base <= UD_R_EDI)
+                {
+                    // mov r32, sreg (66 8C): zero-extended
+                    R16_OUT("mov %s, tmp1\n", X862LLSTR(op0->base));
+                }
+                else if (op0->type == UD_OP_REG)
                 {
                     R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
                 }
                 else if (op0->type == UD_OP_MEM)
                 {
+                    // a word, with the operand size prefix too
                     r16_address(r16_out, "tmpadr", op0);
                     R16_OUT("store16 tmp1, tmpadr, 1\n");
                 }
@@ -940,13 +946,27 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Ilfs:
         case UD_Ilgs:
         case UD_Ilss:
-            if (op0->type != UD_OP_REG || op1->type != UD_OP_MEM || op0->base < UD_R_AX || op0->base > UD_R_DI) return -1;
-            r16_address(r16_out, "tmp3", op1);
-            R16_OUT("load16z tmp1, tmp3, 1\n");
-            R16_OUT("add tmp3, tmp3, 2\n");
-            R16_OUT("load16z tmp2, tmp3, 1\n");
-            if (op0->base == UD_R_SP) R16_OUT("mov esp, tmp1\n");
-            else R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
+            if (op0->type != UD_OP_REG || op1->type != UD_OP_MEM) return -1;
+            if (op0->base >= UD_R_EAX && op0->base <= UD_R_EDI)
+            {
+                // 66 C5 etc.: a far pointer m16:32, the register gets the dword offset
+                r16_address(r16_out, "tmp3", op1);
+                R16_OUT("load tmp1, tmp3, 1\n");
+                R16_OUT("add tmp3, tmp3, 4\n");
+                R16_OUT("load16z tmp2, tmp3, 1\n");
+                if (op0->base == UD_R_ESP) R16_OUT("and esp, tmp1, 0xffff\n");
+                else R16_OUT("mov %s, tmp1\n", X862LLSTR(op0->base));
+            }
+            else
+            {
+                if (op0->base < UD_R_AX || op0->base > UD_R_DI) return -1;
+                r16_address(r16_out, "tmp3", op1);
+                R16_OUT("load16z tmp1, tmp3, 1\n");
+                R16_OUT("add tmp3, tmp3, 2\n");
+                R16_OUT("load16z tmp2, tmp3, 1\n");
+                if (op0->base == UD_R_SP) R16_OUT("mov esp, tmp1\n");
+                else R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
+            }
             r16_set_segment(r16_out, (ud_obj.mnemonic == UD_Ilds) ? UD_R_DS : (ud_obj.mnemonic == UD_Iles) ? UD_R_ES :
                             (ud_obj.mnemonic == UD_Ilfs) ? UD_R_FS : (ud_obj.mnemonic == UD_Ilgs) ? UD_R_GS : UD_R_SS, "tmp2");
             return 1;
@@ -954,7 +974,9 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Ilea:
             if (op0->type != UD_OP_REG || op1->type != UD_OP_MEM) return -1;
             r16_offset(r16_out, "tmp1", op1);
-            R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
+            // lea r32 (66 8D): the 16-bit offset zero-extended
+            if (op0->base >= UD_R_EAX && op0->base <= UD_R_EDI) R16_OUT("mov %s, tmp1\n", X862LLSTR(op0->base));
+            else R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
             return 1;
 
         case UD_Ixlatb:

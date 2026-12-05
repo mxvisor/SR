@@ -41,6 +41,14 @@
 /* the target of a near jump from pc (the address of the next instruction) by
  * rel: in real mode pc + rel (no code segment of a real-mode program is near
  * 64 KiB); an NE segment has its 64 KiB of its own, and the offset wraps in it */
+// the displacement of a relative jump or call: rel8, rel16, or rel32 (the operand size prefix)
+int32_t SR_real16_rel(const ud_operand_t *op)
+{
+    if (op->size == 8) return op->lval.sbyte;
+    if (op->size == 32) return op->lval.sdword;
+    return op->lval.sword;
+}
+
 uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel)
 {
     uint_fast32_t base;
@@ -54,7 +62,7 @@ static uint_fast32_t real16_jump_target(void)
 {
     const ud_operand_t *op = &(ud_obj.operand[0]);
 
-    return SR_real16_near_target((uint_fast32_t) ud_obj.pc, (op->size == 8) ? op->lval.sbyte : op->lval.sword);
+    return SR_real16_near_target((uint_fast32_t) ud_obj.pc, SR_real16_rel(op));
 }
 
 static uint_fast32_t real16_far_target(void)
