@@ -103,25 +103,36 @@ static unsigned int r16_segnum(enum ud_type seg)
     }
 }
 
-// push of the 32-bit llasm register (or constant) src (its low 16 bits);
-// trashes tmpadr
-static void r16_push(char *r16_out, const char *src)
+// push of the 32-bit llasm register (or constant) src: its low 16 bits, or
+// with o32 all of it; trashes tmpadr
+static void r16_push_n(char *r16_out, const char *src, int o32)
 {
-    R16_OUT("sub esp, esp, 2\n");
+    R16_OUT("sub esp, esp, %d\n", o32 ? 4 : 2);
     R16_OUT("and esp, esp, 0xffff\n");
     R16_OUT("load tmpadr, x86_ss, 4\n");
     R16_OUT("add tmpadr, tmpadr, esp\n");
-    R16_OUT("store16 %s, tmpadr, 1\n", src);
+    R16_OUT("%s %s, tmpadr, 1\n", o32 ? "store" : "store16", src);
+}
+
+static void r16_push(char *r16_out, const char *src)
+{
+    r16_push_n(r16_out, src, 0);
 }
 
 // pop into the 32-bit llasm register dst (zero-extended); trashes tmpadr
-static void r16_pop(char *r16_out, const char *dst)
+// o32 (the operand size prefix of a return): a dword, of which dst gets the low word
+static void r16_pop_n(char *r16_out, const char *dst, int o32)
 {
     R16_OUT("load tmpadr, x86_ss, 4\n");
     R16_OUT("add tmpadr, tmpadr, esp\n");
     R16_OUT("load16z %s, tmpadr, 1\n", dst);
-    R16_OUT("add esp, esp, 2\n");
+    R16_OUT("add esp, esp, %d\n", o32 ? 4 : 2);
     R16_OUT("and esp, esp, 0xffff\n");
+}
+
+static void r16_pop(char *r16_out, const char *dst)
+{
+    r16_pop_n(r16_out, dst, 0);
 }
 
 // a jump to the code at the linear address in the register reg (not tmp0)
@@ -198,18 +209,19 @@ static void r16_code_address(char *r16_out, const char *reg, const char *off)
     R16_OUT("add %s, %s, tmp5\n", reg, off);
 }
 
-// pushes the return offset of a call: the linear address next minus the base of CS
-static void r16_push_return(char *r16_out, uint_fast32_t next)
+// pushes the return offset of a call: the linear address next minus the base of CS;
+// o32 (the operand size prefix: 66 E8, 66 FF /2, 66 9A, 66 FF /3) as a dword, which ret with 66 pops
+static void r16_push_return(char *r16_out, uint_fast32_t next, int o32)
 {
     R16_OUT("load tmp5, x86_cs, 4\n");
     R16_OUT("mov tmp6, 0x%x\n", (unsigned int)next);
     R16_OUT("sub tmp6, tmp6, tmp5\n");
     R16_OUT("and tmp6, tmp6, 0xffff\n");
-    r16_push(r16_out, "tmp6");
+    r16_push_n(r16_out, "tmp6", o32);
 }
 
 // pushes CS (a far call)
-static void r16_push_cs(char *r16_out)
+static void r16_push_cs(char *r16_out, int o32)
 {
     if (ne_mode)
     {
@@ -220,7 +232,7 @@ static void r16_push_cs(char *r16_out)
         R16_OUT("load tmp5, x86_cs, 4\n");
         R16_OUT("lshr tmp5, tmp5, 4\n");
     }
-    r16_push(r16_out, "tmp5");
+    r16_push_n(r16_out, "tmp5", o32);
 }
 
 // the value of a 16-bit operand (register, segment register, immediate,
@@ -302,6 +314,16 @@ static void r16_far_cs_const(char *r16_out, uint_fast32_t seg)
         R16_OUT("mov tmp1, 0x%x\n", (unsigned int)(seg & 0xffff));
         R16_OUT("store tmp1, x86_cs_sel, 4\n");
     }
+}
+
+// op, or for a 32-bit register (with the operand size prefix) its low word in *low
+static const ud_operand_t *r16_low_word(const ud_operand_t *op, ud_operand_t *low)
+{
+    if (op->type != UD_OP_REG || op->base < UD_R_EAX || op->base > UD_R_EDI) return op;
+    *low = *op;
+    low->base = (enum ud_type)(op->base - UD_R_EAX + UD_R_AX);
+    low->size = 16;
+    return low;
 }
 
 static int r16_is_segment(const ud_operand_t *op)
@@ -497,6 +519,9 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
     uint_fast32_t address;
     const ud_operand_t *op0 = &(ud_obj.operand[0]);
     const ud_operand_t *op1 = &(ud_obj.operand[1]);
+    ud_operand_t low;
+    // the operand size prefix: calls and returns push and pop dwords
+    int o32 = (ud_obj.opr_mode == 32);
     char cLabel[64];
 
     switch (ud_obj.mnemonic)
@@ -589,9 +614,9 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 else
                 {
                     address = SR_seg_base(op0->lval.ptr.seg) + op0->lval.ptr.off;
-                    r16_push_cs(r16_out);
+                    r16_push_cs(r16_out, o32);
                 }
-                r16_push_return(r16_out, next);
+                r16_push_return(r16_out, next, o32);
                 if (op0->type == UD_OP_PTR) r16_far_cs_const(r16_out, op0->lval.ptr.seg);
                 SR_add_label(Entry, cur_ofs + decoded_length);
                 if (action_macros) R16_OUT("ACTION_CALL\n");
@@ -612,29 +637,29 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 if (op0->type != UD_OP_MEM) return -1;
                 r16_address(r16_out, "tmp3", op0);
                 R16_OUT("load16z tmp1, tmp3, 1\n");
-                R16_OUT("add tmp3, tmp3, 2\n");
+                R16_OUT("add tmp3, tmp3, %d\n", o32 ? 4 : 2);
                 R16_OUT("load16z tmp2, tmp3, 1\n");
                 if (ne_mode)
                 {
                     // the pushes before CS changes (x86_segment16 sets it)
-                    r16_push_cs(r16_out);
-                    r16_push_return(r16_out, next);
+                    r16_push_cs(r16_out, o32);
+                    r16_push_return(r16_out, next, o32);
                     r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
                 }
                 else
                 {
                     R16_OUT("shl tmp2, tmp2, 4\n");
                     R16_OUT("add tmp4, tmp2, tmp1\n");
-                    r16_push_cs(r16_out);
-                    r16_push_return(r16_out, next);
+                    r16_push_cs(r16_out, o32);
+                    r16_push_return(r16_out, next, o32);
                     R16_OUT("store tmp2, x86_cs, 4\n");
                 }
             }
             else
             {
-                if (!r16_read(r16_out, "tmp1", op0)) return -1;
+                if (!r16_read(r16_out, "tmp1", r16_low_word(op0, &low))) return -1;
                 r16_code_address(r16_out, "tmp4", "tmp1");
-                r16_push_return(r16_out, next);
+                r16_push_return(r16_out, next, o32);
             }
             SR_add_label(Entry, cur_ofs + decoded_length);
             if (action_macros) R16_OUT("ACTION_CALL\n");
@@ -675,13 +700,13 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 if (op0->type != UD_OP_MEM) return -1;
                 r16_address(r16_out, "tmp3", op0);
                 R16_OUT("load16z tmp1, tmp3, 1\n");
-                R16_OUT("add tmp3, tmp3, 2\n");
+                R16_OUT("add tmp3, tmp3, %d\n", o32 ? 4 : 2);
                 R16_OUT("load16z tmp2, tmp3, 1\n");
                 r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
             }
             else
             {
-                if (!r16_read(r16_out, "tmp1", op0)) return -1;
+                if (!r16_read(r16_out, "tmp1", r16_low_word(op0, &low))) return -1;
                 r16_code_address(r16_out, "tmp4", "tmp1");
             }
             if (action_macros) R16_OUT("ACTION_UNCONDITIONAL_JUMP\n");
@@ -691,20 +716,21 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Iret:
         case UD_Iretf:
         case UD_Iiretw:
+        case UD_Iiretd:
             *plast = -1;
-            r16_pop(r16_out, "tmp1");
+            r16_pop_n(r16_out, "tmp1", o32);
             if (ud_obj.mnemonic == UD_Iret)
             {
                 r16_code_address(r16_out, "tmp4", "tmp1");
             }
             else
             {
-                r16_pop(r16_out, "tmp2");
+                r16_pop_n(r16_out, "tmp2", o32);
                 r16_far_target(r16_out, "tmp2", "tmp1", "tmp4");
             }
-            if (ud_obj.mnemonic == UD_Iiretw)
+            if (ud_obj.mnemonic == UD_Iiretw || ud_obj.mnemonic == UD_Iiretd)
             {
-                r16_pop(r16_out, "tmp1");
+                r16_pop_n(r16_out, "tmp1", o32);
                 R16_OUT("and tmp1, tmp1, 0x0dd5\n");
                 R16_OUT("and eflags, eflags, 0xfffff22a\n");
                 R16_OUT("or eflags, eflags, tmp1\n");
@@ -775,15 +801,8 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Imov:
             if (r16_is_segment(op0))
             {
-                ud_operand_t src = *op1;
-
                 // mov sreg, r32 (66 8E): the segment register gets the low word of the register
-                if (src.type == UD_OP_REG && src.base >= UD_R_EAX && src.base <= UD_R_EDI)
-                {
-                    src.base = (enum ud_type)(src.base - UD_R_EAX + UD_R_AX);
-                    src.size = 16;
-                }
-                if (!r16_read(r16_out, "tmp1", &src)) return -1;
+                if (!r16_read(r16_out, "tmp1", r16_low_word(op1, &low))) return -1;
                 r16_set_segment(r16_out, op0->base, "tmp1");
                 return 1;
             }
