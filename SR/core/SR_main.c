@@ -286,6 +286,22 @@ static void read_cfg(void)
                 real_mode_vga = 0;
             }
         }
+        else if ( strcasecmp(str, "real_mode_unreal") == 0 ) /* str equals "real_mode_unreal" */
+        {
+            /* A real-mode MZ (frontends/mz) that goes to the unreal mode (lgdt,
+             * PE in CR0, a segment register loaded with a selector, PE off): a
+             * load of a segment register goes to the runtime
+             * (x86_segment_unreal16), which takes the base from the GDT while
+             * PE is on.  No by default: segment << 4 inline. */
+            if ( strcasecmp(param, "yes") == 0 ) /* param equals "yes" */
+            {
+                real_mode_unreal = 1;
+            }
+            else if ( strcasecmp(param, "no") == 0 ) /* param equals "no" */
+            {
+                real_mode_unreal = 0;
+            }
+        }
         else if ( strcasecmp(str, "ne_load_base") == 0 ) /* str equals "ne_load_base" */
         {
             /* An NE (frontends/ne): the linear address of its first segment; segment n
@@ -472,6 +488,7 @@ static void initialize_values(void)
 	real_mode_load_segment = 0x1020;
 	ne_load_base = 0x110000;
 	real_mode_vga = 0;
+	real_mode_unreal = 0;
 	self_modifying_code = 0;
 	smc_list = NULL;
 	smc_count = 0;

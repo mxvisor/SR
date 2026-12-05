@@ -309,6 +309,13 @@ static void r16_set_segment(char *r16_out, enum ud_type seg, const char *src)
         R16_OUT("call x86_segment16 $, %u, tmp5\n", r16_segnum(seg));
         return;
     }
+    if (real_mode_unreal)
+    {
+        // the unreal mode: the base from the GDT while PE is on, else segment << 4
+        R16_OUT("and tmp5, %s, 0xffff\n", src);
+        R16_OUT("call x86_segment_unreal16 $, %u, tmp5\n", r16_segnum(seg));
+        return;
+    }
     R16_OUT("and tmp5, %s, 0xffff\n", src);
     R16_OUT("shl tmp5, tmp5, 4\n");
     R16_OUT("store tmp5, %s, 4\n", r16_segvar(seg));
@@ -946,6 +953,13 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                 r16_set_segment(r16_out, op0->base, "tmp1");
                 return 1;
             }
+            if (!ne_mode && op0->type == UD_OP_REG && op1->type == UD_OP_REG && (op0->base == UD_R_CR0 || op1->base == UD_R_CR0))
+            {
+                // CR0 of the runtime (x86_cr0): PE of the way to the unreal mode
+                if (op0->base == UD_R_CR0) R16_OUT("store %s, x86_cr0, 4\n", X862LLSTR(op1->base));
+                else R16_OUT("load %s, x86_cr0, 4\n", X862LLSTR(op0->base));
+                return 1;
+            }
             if (r16_is_segment(op1))
             {
                 r16_read(r16_out, "tmp1", op1);
@@ -997,6 +1011,38 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             }
             r16_set_segment(r16_out, (ud_obj.mnemonic == UD_Ilds) ? UD_R_DS : (ud_obj.mnemonic == UD_Iles) ? UD_R_ES :
                             (ud_obj.mnemonic == UD_Ilfs) ? UD_R_FS : (ud_obj.mnemonic == UD_Ilgs) ? UD_R_GS : UD_R_SS, "tmp2");
+            return 1;
+
+        case UD_Ilgdt:
+            // the GDT of the way to the unreal mode: x86_lgdt16 $, linear, o32 (a 32-bit base)
+            if (ne_mode || op0->type != UD_OP_MEM) return 0;
+            r16_address(r16_out, "tmp1", op0);
+            R16_OUT("call x86_lgdt16 $, tmp1, %d\n", o32);
+            return 1;
+
+        case UD_Ismsw:
+            // the low word of CR0
+            if (ne_mode) return 0;
+            R16_OUT("load tmp1, x86_cr0, 4\n");
+            if (op0->type == UD_OP_REG && op0->base >= UD_R_EAX && op0->base <= UD_R_EDI) R16_OUT("mov %s, tmp1\n", X862LLSTR(op0->base));
+            else if (op0->type == UD_OP_REG && op0->base >= UD_R_AX && op0->base <= UD_R_DI) R16_OUT("ins16 %s, %s, tmp1\n", X862LLSTR(op0->base), X862LLSTR(op0->base));
+            else if (op0->type == UD_OP_MEM)
+            {
+                r16_address(r16_out, "tmpadr", op0);
+                R16_OUT("store16 tmp1, tmpadr, 1\n");
+            }
+            else return -1;
+            return 1;
+
+        case UD_Ilmsw:
+            // PE, MP, EM and TS of CR0; PE is not cleared
+            if (ne_mode) return 0;
+            if (!r16_read(r16_out, "tmp1", op0)) return -1;
+            R16_OUT("and tmp1, tmp1, 0xf\n");
+            R16_OUT("load tmp2, x86_cr0, 4\n");
+            R16_OUT("and tmp2, tmp2, 0xfffffff1\n");
+            R16_OUT("or tmp2, tmp2, tmp1\n");
+            R16_OUT("store tmp2, x86_cr0, 4\n");
             return 1;
 
         case UD_Ilea:

@@ -82,6 +82,7 @@ EXTERNAL_VARIABLE int ne_mode;                          // the input is an NE ex
 #define SR_UD_MODE (real_mode ? 16 : 32)              // udis86's mode: 16 for a real-mode input
 EXTERNAL_VARIABLE uint_fast32_t real_mode_load_segment; // real_mode_load_segment (SR.cfg): the segment the image is loaded at (default 0x1020)
 EXTERNAL_VARIABLE uint_fast32_t ne_load_base;           // ne_load_base (SR.cfg): the linear base of an NE's first segment (default 0x110000)
+EXTERNAL_VARIABLE int real_mode_unreal;               // real_mode_unreal (SR.cfg): a load of a segment register of 16-bit code goes to the runtime (the base from the GDT while PE is on)
 EXTERNAL_VARIABLE int real_mode_vga;                    // real_mode_vga (SR.cfg): an access of 16-bit code to A0000h-AFFFFh goes to the runtime
 
 EXTERNAL_VARIABLE Pvoid_t import_list;
