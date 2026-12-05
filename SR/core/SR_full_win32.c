@@ -32,6 +32,15 @@
 
 #include "udis86_dep.h"
 
+// the 32-bit register that holds a general register (al, ah, ax, eax -> eax)
+static enum ud_type SR_reg32_of(enum ud_type reg)
+{
+    if (reg >= UD_R_AL && reg <= UD_R_BL) return (enum ud_type)(UD_R_EAX + (reg - UD_R_AL));
+    if (reg >= UD_R_AH && reg <= UD_R_BH) return (enum ud_type)(UD_R_EAX + (reg - UD_R_AH));
+    if (reg >= UD_R_AX && reg <= UD_R_DI) return (enum ud_type)(UD_R_EAX + (reg - UD_R_AX));
+    return reg;
+}
+
 int SR_disassemble_remove_segment(const char *ostr, char *dst, uint8_t pfx_seg)
 {
     char *seg;
@@ -1280,7 +1289,10 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                 {
                     if (ud_obj.operand[1].type == UD_OP_REG)
                     {
-                        sprintf(cResult, "push %s\npush dword 0x%x\ncall x86_mov_mem_reg_%i", SR_ud_reg_name((enum ud_type)(ud_obj.operand[1].base + UD_R_EAX)), ud_obj.operand[0].lval.udword, ud_obj.operand[1].size );
+                        // the 32-bit register is pushed, with the high byte register's value moved to the low byte
+                        sprintf(cResult, "push %s\n%spush dword 0x%x\ncall x86_mov_mem_reg_%i", SR_ud_reg_name(SR_reg32_of(ud_obj.operand[1].base)),
+                                (ud_obj.operand[1].base >= UD_R_AH && ud_obj.operand[1].base <= UD_R_BH) ? "shr dword [esp], 8\n" : "",
+                                ud_obj.operand[0].lval.udword, ud_obj.operand[1].size );
                     }
                     else
                     {
