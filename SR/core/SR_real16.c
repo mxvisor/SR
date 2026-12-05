@@ -522,7 +522,7 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
 
             case UD_Ijo: case UD_Ijno: case UD_Ijb: case UD_Ijae: case UD_Ijz: case UD_Ijnz: case UD_Ijbe: case UD_Ija:
             case UD_Ijs: case UD_Ijns: case UD_Ijp: case UD_Ijnp: case UD_Ijl: case UD_Ijge: case UD_Ijle: case UD_Ijg:
-            case UD_Ijcxz:
+            case UD_Ijcxz: case UD_Ijecxz:
             case UD_Iloop: case UD_Iloope: case UD_Iloopne:
                 real16_bound(Entry, offset, 0, 1);
                 real16_bound(Entry, offset + decoded_length, 1, 0);

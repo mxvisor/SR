@@ -86,25 +86,11 @@ void SR_disassemble_align_fixup(const fixup_data *fixup)
 int SR_disassemble_convert_cjump(char *dst, const char *modifier, uint_fast32_t address, extrn_data *extrn)
 {
     char cbuf[32];
-    const char *ostr, *str1;
-    intptr_t length1;
 
-    ostr = SR_ud_text(&ud_obj);
-
-    str1 = (char *)strchr(ostr, ' ');
-    if (str1 == NULL)
-    {
-        fprintf(stderr, "Error: error converting cjump: %i\n", 2);
-        return 1;
-    }
-
-    length1 = str1 - ostr;
-
-    // copy first part of the string
-    strncpy(dst, ostr, length1);
-
-    // copy second part of the string
-    strcpy(&(dst[length1]), modifier);
+    // the mnemonic, not the first word of the text: that is a prefix the
+    // instruction does not use as udis86 sees it (a32 loop, o16 jz)
+    strcpy(dst, SR_ud_mnemonic_name(ud_obj.mnemonic));
+    strcat(dst, modifier);
 
     if (extrn != NULL)
     {

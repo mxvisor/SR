@@ -30,7 +30,8 @@
  * string instructions (DS:SI, ES:DI, CX), lea, xlat, lds/les, loop/jcxz.  The
  * rest (arithmetic, moves, flags) goes on to the 32-bit cases, whose memory
  * operands SR_disassemble_get_memory_address computes as segment base plus a
- * 16-bit offset for a real-mode input.
+ * 16-bit offset for a real-mode input (a 32-bit one with the address-size
+ * prefix 67, as the unreal mode has it).
  *
  * The run time (the SDK's DOS runtime, real mode):
  *   x86_cs, x86_ds, x86_es, x86_ss   the bases (segment << 4) of CS, DS, ES
@@ -152,11 +153,23 @@ static void r16_dispatch(char *r16_out, const char *reg)
     R16_OUT("tcall tmp0\n");
 }
 
-// the 16-bit offset of a memory operand into dst (not tmp5); trashes tmp5
+// a memory operand with a 32-bit address (the address-size prefix 67): a 32-bit
+// register in it, or a 32-bit displacement alone
+static int r16_address32(const ud_operand_t *op)
+{
+    if (op->base >= UD_R_EAX && op->base <= UD_R_EDI) return 1;
+    if (op->index >= UD_R_EAX && op->index <= UD_R_EDI) return 1;
+    return op->base == UD_NONE && op->index == UD_NONE && op->offset == 32;
+}
+
+// the offset of a memory operand into dst (not tmp5): 16 bits, or with a 32-bit
+// address (67) all 32 bits, which the unreal mode reaches beyond 64 KiB with;
+// trashes tmp5
 static void r16_offset(char *r16_out, const char *dst, const ud_operand_t *op)
 {
     int32_t disp;
     int first = 1;
+    const int a32 = r16_address32(op);
 
     if (op->offset == 8) disp = op->lval.sbyte;
     else if (op->offset == 16) disp = op->lval.sword;
@@ -181,9 +194,13 @@ static void r16_offset(char *r16_out, const char *dst, const ud_operand_t *op)
         else R16_OUT("add tmp5, tmp5, %s\n", X862LLSTR(op->index));
         first = 0;
     }
-    if (first) R16_OUT("mov tmp5, %i\n", disp & 0xffff);
+    if (first) R16_OUT("mov tmp5, %i\n", a32 ? disp : (disp & 0xffff));
     else if (disp != 0) R16_OUT("add tmp5, tmp5, %i\n", disp);
-    R16_OUT("and %s, tmp5, 0xffff\n", dst);
+    if (a32)
+    {
+        if (strcmp(dst, "tmp5") != 0) R16_OUT("mov %s, tmp5\n", dst);
+    }
+    else R16_OUT("and %s, tmp5, 0xffff\n", dst);
 }
 
 // a memory operand at a fixed linear address (SR_llasm_real16_smc: the
@@ -205,7 +222,7 @@ static void r16_address(char *r16_out, const char *dst, const ud_operand_t *op)
     r16_offset(r16_out, "tmp5", op);
 
     seg = (enum ud_type) ud_obj.pfx_seg;
-    if (seg == UD_NONE) seg = (op->base == UD_R_BP) ? UD_R_SS : UD_R_DS;
+    if (seg == UD_NONE) seg = (op->base == UD_R_BP || op->base == UD_R_EBP || op->base == UD_R_ESP) ? UD_R_SS : UD_R_DS;
 
     R16_OUT("load tmpadr, %s, 4\n", r16_segvar(seg));
     R16_OUT("add %s, tmpadr, tmp5\n", dst);
@@ -859,18 +876,29 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Iloope:
         case UD_Iloopne:
         case UD_Ijcxz:
+        case UD_Ijecxz:
+            // the counter: CX, or ECX with the address-size prefix (67 E2, jecxz 67 E3)
             address = SR_real16_near_target((uint_fast32_t) ud_obj.pc, op0->lval.sbyte);
             SR_get_label(cLabel, address);
             *plast = 1;
-            if (ud_obj.mnemonic == UD_Ijcxz)
+            if (ud_obj.mnemonic == UD_Ijcxz || ud_obj.mnemonic == UD_Ijecxz)
             {
-                R16_OUT("and tmp1, ecx, 0xffff\n");
+                if (ud_obj.adr_mode == 32) R16_OUT("mov tmp1, ecx\n");
+                else R16_OUT("and tmp1, ecx, 0xffff\n");
                 R16_OUT("ctcallz tmp1, %s\n", cLabel);
                 return 1;
             }
-            R16_OUT("sub tmp1, ecx, 1\n");
-            R16_OUT("and tmp1, tmp1, 0xffff\n");
-            R16_OUT("ins16 ecx, ecx, tmp1\n");
+            if (ud_obj.adr_mode == 32)
+            {
+                R16_OUT("sub ecx, ecx, 1\n");
+                R16_OUT("mov tmp1, ecx\n");
+            }
+            else
+            {
+                R16_OUT("sub tmp1, ecx, 1\n");
+                R16_OUT("and tmp1, tmp1, 0xffff\n");
+                R16_OUT("ins16 ecx, ecx, tmp1\n");
+            }
             if (ud_obj.mnemonic == UD_Iloope)
             {
                 R16_OUT("and tmp2, eflags, ZF\n");
@@ -980,9 +1008,10 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
             return 1;
 
         case UD_Ixlatb:
+            // [BX + AL], or [EBX + AL] with the address-size prefix
             R16_OUT("and tmp1, eax, 0xff\n");
             R16_OUT("add tmp1, tmp1, ebx\n");
-            R16_OUT("and tmp1, tmp1, 0xffff\n");
+            if (ud_obj.adr_mode != 32) R16_OUT("and tmp1, tmp1, 0xffff\n");
             R16_OUT("load tmpadr, %s, 4\n", r16_segvar((ud_obj.pfx_seg == UD_NONE) ? UD_R_DS : (enum ud_type) ud_obj.pfx_seg));
             R16_OUT("add tmpadr, tmpadr, tmp1\n");
             R16_OUT("load8z tmp1, tmpadr, 1\n");
@@ -1022,9 +1051,12 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
                     case UD_R_ES: seg = 1; break;
                     case UD_R_CS: seg = 2; break;
                     case UD_R_SS: seg = 3; break;
+                    case UD_R_FS: seg = 4; break;
+                    case UD_R_GS: seg = 5; break;
                     default: seg = 0; break;
                 }
-                R16_OUT("call x86_string16 $, 0x%x\n", (unsigned int)(kind | (size << 4) | (rep << 8) | (seg << 12)));
+                // bit 16: the address-size prefix (ESI, EDI, ECX)
+                R16_OUT("call x86_string16 $, 0x%x\n", (unsigned int)(kind | (size << 4) | (rep << 8) | (seg << 12) | ((ud_obj.adr_mode == 32) ? 0x10000u : 0u)));
                 return 1;
             }
 
