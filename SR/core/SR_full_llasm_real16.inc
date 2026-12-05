@@ -339,6 +339,14 @@ static void r16_far_target(char *r16_out, const char *sel, const char *off, cons
         R16_OUT("add %s, %s, %s\n", dst, sel, off);
         return;
     }
+    if (real_mode_unreal)
+    {
+        // the base from the GDT while PE is on, else segment << 4
+        R16_OUT("call x86_segment_unreal16 $, 1, %s\n", sel);
+        R16_OUT("load %s, x86_cs, 4\n", sel);
+        R16_OUT("add %s, %s, %s\n", dst, sel, off);
+        return;
+    }
     R16_OUT("shl %s, %s, 4\n", sel, sel);
     R16_OUT("add %s, %s, %s\n", dst, sel, off);
     R16_OUT("store %s, x86_cs, 4\n", sel);
