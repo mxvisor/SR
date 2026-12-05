@@ -8593,6 +8593,10 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
+        case UD_Iseto:
+        case UD_Isetno:
+        case UD_Isetp:
+        case UD_Isetnp:
         case UD_Iseta:
         case UD_Isetb:
         case UD_Isetbe:
@@ -8614,6 +8618,16 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 {
                     OUTPUT_STRING("and tmp1, eflags, ZF\n");
                     setifzero = (ud_obj.mnemonic == UD_Isetz)?0:1;
+                }
+                else if ((ud_obj.mnemonic == UD_Iseto) || (ud_obj.mnemonic == UD_Isetno))
+                {
+                    OUTPUT_STRING("and tmp1, eflags, OF\n");
+                    setifzero = (ud_obj.mnemonic == UD_Iseto)?0:1;
+                }
+                else if ((ud_obj.mnemonic == UD_Isetp) || (ud_obj.mnemonic == UD_Isetnp))
+                {
+                    OUTPUT_STRING("and tmp1, eflags, PF\n");
+                    setifzero = (ud_obj.mnemonic == UD_Isetp)?0:1;
                 }
                 else if ((ud_obj.mnemonic == UD_Isets) || (ud_obj.mnemonic == UD_Isetns))
                 {
