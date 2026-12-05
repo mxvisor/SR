@@ -4609,6 +4609,14 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                         OUTPUT_STRING("DIV_32 tmp2\n");
                     }
+                    else if (ud_obj.operand[0].size == 8)
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_READ, ZERO_EXTEND, &memadr);
+
+                        SR_disassemble_read_mem_byte(cOutput, &memadr, LR_TMP2, READ8TO32ZERO);
+
+                        OUTPUT_STRING("DIV_16 tmp2\n");
+                    }
                 }
             }
             break;
