@@ -1142,6 +1142,89 @@ static void SR_check_code_fixup_as_memory(output_data *output, void *data)
     }
 }
 
+/* Tables in code that an instruction indexes from an address that is not their start (MSVC's
+ * memcpy and memmove):
+ * - from 1: the table's address minus the size of an entry (jmp dword [eax*4+LeadUpVec-4]). With
+ *   the table right after code, that address is inside the last instruction before it, which has
+ *   no label and no bytes among the data. Its label is the start of the data after the
+ *   instruction, displaced back to the address;
+ * - by a negative index from its end (jmp dword [ecx*4+UnwindDownVec+28]). With code right after
+ *   the table, the address is the start of an instruction: the label of a procedure, not of the
+ *   table. For a memory operand with an index register, its label is the last data before the
+ *   instruction, displaced forward to the address.
+ * Both as a line of displaced_labels.sci does it: the bytes read are the table's */
+static int SR_fixup_is_indexed_operand(unsigned int Entry, const output_data *source, uint_fast32_t address)
+{
+    ud_t u;
+    unsigned int op;
+
+    SR_ud_init(&u, SR_UD_MODE);
+    SR_ud_set_input(&u, &(section[Entry].adr[source->ofs]), source->len + 1, section[Entry].start + source->ofs);
+    if (SR_ud_decode(&u) == 0 || u.mnemonic == UD_Ilea) return 0;
+
+    for (op = 0; op < 3; op++)
+    {
+        if (u.operand[op].type == UD_OP_MEM && u.operand[op].index != UD_NONE &&
+            u.operand[op].offset == 32 && (uint_fast32_t) u.operand[op].lval.udword == address)
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+static void SR_displace_fixup_into_code(fixup_data *fixup, void *data)
+{
+    const unsigned int Entry = (unsigned int)(uintptr_t) data;
+    output_data *source, *target, *next;
+    uint_fast32_t end;
+    int *label_value;
+    char label[32], where[32];
+
+    if (fixup->type != FT_NORMAL || fixup->tofs < 0) return;
+    if (section[fixup->tsec].type != ST_CODE) return;
+    // a fixup in an instruction: one in data is written before the code is known
+    source = section_output_list_FindEntryEqualOrLower(Entry, fixup->sofs);
+    if (source == NULL || source->type != OT_INSTRUCTION || fixup->sofs > source->ofs + source->len) return;
+    if (section_label_list_FindEntryEqual(fixup->tsec, fixup->tofs) != NULL) return;
+    if (SR_smc_find(fixup->tsec, (uint_fast32_t) fixup->tofs) != NULL) return;
+
+    target = section_output_list_FindEntryEqualOrLower(fixup->tsec, fixup->tofs);
+    if (target == NULL || target->type != OT_INSTRUCTION) return;
+
+    if (target->ofs == (uint_fast32_t) fixup->tofs)
+    {
+        // the end of a table that code follows
+        if (fixup->tofs == 0) return;
+        next = section_output_list_FindEntryEqualOrLower(fixup->tsec, fixup->tofs - 1);
+        if (next == NULL || next->type == OT_INSTRUCTION || next->ofs + next->len + 1 != (uint_fast32_t) fixup->tofs) return;
+        if (!SR_fixup_is_indexed_operand(Entry, source, section[fixup->tsec].start + fixup->tofs)) return;
+
+        label_value = section_label_list_Insert(fixup->tsec, fixup->tofs);
+        if (label_value == NULL) return;
+        *label_value = -1;
+
+        SR_get_label(label, section[fixup->tsec].start + fixup->tofs);
+        SR_get_label(where, section[Entry].start + source->ofs);
+        fprintf(stderr, "Note: %s of %s is an instruction after data, indexed: the end of a table, a displaced label\n", label, where);
+        return;
+    }
+
+    end = target->ofs + target->len + 1;
+    if ((uint_fast32_t) fixup->tofs >= end) return;
+    next = section_output_list_FindEntryEqual(fixup->tsec, end);
+    if (next == NULL || next->type == OT_INSTRUCTION) return;
+
+    label_value = section_label_list_Insert(fixup->tsec, fixup->tofs);
+    if (label_value == NULL) return;
+    *label_value = (int)(end - fixup->tofs);
+
+    SR_get_label(label, section[fixup->tsec].start + fixup->tofs);
+    SR_get_label(where, section[Entry].start + source->ofs);
+    fprintf(stderr, "Note: %s of %s is inside an instruction, the data after it starts %i bytes later: a displaced label\n", label, where, *label_value);
+}
+
 /* self_modifying_code (SR.cfg): the instructions whose bytes after the first a
  * fixup points to.  The program writes an operand of such an instruction (an
  * immediate or a displacement, patched before an inner loop runs); SR gives each
@@ -1360,6 +1443,16 @@ int SR_full_disassembly(void)
     if (real_mode)
     {
         SR_real16_smc_collect();
+    }
+
+    // the address of a table indexed from 1 that is inside the instruction before the table
+    if (!real_mode)
+    {
+        for (index = 0; index < num_sections; index++)
+        {
+            if (section[index].type != ST_CODE) continue;
+            section_fixup_list_ForEach(index, &SR_displace_fixup_into_code, (void *)(uintptr_t) index);
+        }
     }
 
     // align code and data in code segments
