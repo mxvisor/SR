@@ -409,6 +409,7 @@ static void SR_llasm_helper_adc_16(enum ud_mnemonic_code mnemonic, enum ll_regs 
                 OUTPUT_PARAMSTRING("ext16s tmp4, %s\n", LLREGSTR(dst));
                 OUTPUT_STRING("cmovslt tmp4, tmp3, tmp3, OF, 0\n");
             }
+            OUTPUT_STRING("or eflags, eflags, tmp3\n");
         }
 
         if (Tflags_to_write & FL_ADJUST)
@@ -645,9 +646,10 @@ static void SR_llasm_helper_adc_8l(enum ud_mnemonic_code mnemonic, enum ll_regs 
                 {
                     OUTPUT_PARAMSTRING("add tmp3, tmp5, %i\n", overflow_value);
                 }
-                OUTPUT_PARAMSTRING("ext16s tmp4, %s\n", LLREGSTR(dst));
+                OUTPUT_PARAMSTRING("ext8s tmp4, %s\n", LLREGSTR(dst));
                 OUTPUT_STRING("cmovslt tmp4, tmp3, tmp3, OF, 0\n");
             }
+            OUTPUT_STRING("or eflags, eflags, tmp3\n");
         }
 
         if (Tflags_to_write & FL_ADJUST)
