@@ -3398,5 +3398,149 @@ static int SR_llasm_helper_rcx(enum ud_mnemonic_code mnemonic, unsigned int size
     return 1;
 }
 
+// the value of a general register of 32, 16 or 8 bits into dst, zero-extended
+static void SR_llasm_helper_get_reg(enum ud_type base, enum ll_regs dst)
+{
+    if (base >= UD_R_EAX && base <= UD_R_EDI)
+    {
+        OUTPUT_PARAMSTRING("mov %s, %s\n", LLREGSTR(dst), X86REGSTR(base));
+    }
+    else if (base >= UD_R_AX && base <= UD_R_DI)
+    {
+        OUTPUT_PARAMSTRING("and %s, %s, 0xffff\n", LLREGSTR(dst), X862LLSTR(base));
+    }
+    else if (base >= UD_R_AH && base <= UD_R_BH)
+    {
+        OUTPUT_PARAMSTRING("lshr %s, %s, 8\n", LLREGSTR(dst), X862LLSTR(base));
+        OUTPUT_PARAMSTRING("and %s, %s, 0xff\n", LLREGSTR(dst), LLREGSTR(dst));
+    }
+    else
+    {
+        OUTPUT_PARAMSTRING("and %s, %s, 0xff\n", LLREGSTR(dst), X862LLSTR(base));
+    }
+}
+
+// the low 32, 16 or 8 bits of src into a general register of that size
+static void SR_llasm_helper_set_reg(enum ud_type base, enum ll_regs src)
+{
+    if (base >= UD_R_EAX && base <= UD_R_EDI)
+    {
+        OUTPUT_PARAMSTRING("mov %s, %s\n", X86REGSTR(base), LLREGSTR(src));
+    }
+    else if (base >= UD_R_AX && base <= UD_R_DI)
+    {
+        OUTPUT_PARAMSTRING("ins16 %s, %s, %s\n", X862LLSTR(base), X862LLSTR(base), LLREGSTR(src));
+    }
+    else if (base >= UD_R_AH && base <= UD_R_BH)
+    {
+        OUTPUT_PARAMSTRING("ins8hl %s, %s, %s\n", X862LLSTR(base), X862LLSTR(base), LLREGSTR(src));
+    }
+    else
+    {
+        OUTPUT_PARAMSTRING("ins8ll %s, %s, %s\n", X862LLSTR(base), X862LLSTR(base), LLREGSTR(src));
+    }
+}
+
+// a value of 32, 16 or 8 bits from memory into dst, zero-extended
+// trashes LR_TMP0
+static void SR_llasm_helper_read_mem(const struct madr_result *res, unsigned int size, enum ll_regs dst)
+{
+    if (size == 32) SR_disassemble_read_mem_word(pOutput, res, dst);
+    else if (size == 16) SR_disassemble_read_mem_halfword(pOutput, res, dst, READ16TO32ZERO);
+    else SR_disassemble_read_mem_byte(pOutput, res, dst, READ8TO32ZERO);
+    pOutput += strlen(pOutput);
+}
+
+// the low 32, 16 or 8 bits of src into memory
+// trashes LR_TMP0
+static void SR_llasm_helper_write_mem(const struct madr_result *res, unsigned int size, enum ll_regs src)
+{
+    if (size == 32) SR_disassemble_write_mem_word(pOutput, res, src);
+    else if (size == 16) SR_disassemble_write_mem_halfword(pOutput, res, src);
+    else SR_disassemble_write_mem_byte(pOutput, res, src, WRITE8LOW);
+    pOutput += strlen(pOutput);
+}
+
+// shld, shrd of 16 bits: the value in dst (zero-extended) shifted by the count, filled from
+// src (zero-extended); the result in dst (zero-extended)
+// value: the count (1-31), or 0 when the count (1-31) is in LR_TMP1; a count above 16 gives
+// an undefined result (and flags), here without a shift by 32 or more
+// sets CF, OF (defined for a count of 1), SF, ZF, PF; AF is undefined
+// dst, src != LR_TMP1 - LR_TMP5
+// trashes LR_TMP1 - LR_TMP5
+static void SR_llasm_helper_shxd_16(enum ud_mnemonic_code mnemonic, enum ll_regs dst, enum ll_regs src, uint32_t value)
+{
+    uint_fast32_t flags;
+
+    SR_llasm_check_trashed(__func__, LR_MASK(LR_TMP1) | LR_MASK(LR_TMP2) | LR_MASK(LR_TMP3) | LR_MASK(LR_TMP4) | LR_MASK(LR_TMP5), dst, src, LR_NONE);
+
+    flags = Tflags_to_write & ~FL_ADJUST;
+    if ((value > 1) && !(flags & ~FL_OVERFLOW))
+    {
+        flags = 0;
+    }
+
+    if (value)
+    {
+        OUTPUT_PARAMSTRING("mov tmp1, %i\n", value);
+    }
+    // tmp2: 16 - count (masked: a count above 16 is undefined)
+    OUTPUT_STRING("sub tmp2, 16, tmp1\n");
+    OUTPUT_STRING("and tmp2, tmp2, 31\n");
+
+    if (flags & FL_CARRY)
+    {
+        // the last bit shifted out: shld bit 16 - count, shrd bit count - 1
+        if (mnemonic == UD_Ishld)
+        {
+            OUTPUT_PARAMSTRING("lshr tmp4, %s, tmp2\n", LLREGSTR(dst));
+        }
+        else
+        {
+            OUTPUT_STRING("sub tmp4, tmp1, 1\n");
+            OUTPUT_PARAMSTRING("lshr tmp4, %s, tmp4\n", LLREGSTR(dst));
+        }
+        OUTPUT_STRING("and tmp4, tmp4, CF\n");
+    }
+
+    if (mnemonic == UD_Ishld)
+    {
+        OUTPUT_PARAMSTRING("shl tmp3, %s, tmp1\n", LLREGSTR(dst));
+        OUTPUT_PARAMSTRING("lshr tmp5, %s, tmp2\n", LLREGSTR(src));
+    }
+    else
+    {
+        OUTPUT_PARAMSTRING("lshr tmp3, %s, tmp1\n", LLREGSTR(dst));
+        OUTPUT_PARAMSTRING("shl tmp5, %s, tmp2\n", LLREGSTR(src));
+    }
+    OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+    OUTPUT_STRING("and tmp3, tmp3, 0xffff\n");
+
+    if (flags & FL_OVERFLOW)
+    {
+        // a change of the sign bit
+        OUTPUT_PARAMSTRING("xor tmp5, tmp3, %s\n", LLREGSTR(dst));
+        OUTPUT_STRING("and tmp5, tmp5, 0x8000\n");
+        OUTPUT_STRING("cmovz tmp5, tmp5, 0, OF\n");
+    }
+
+    if (flags)
+    {
+        SR_disassemble_change_flags(pOutput, flags, 0, 0);
+    }
+    if (flags & FL_CARRY)
+    {
+        OUTPUT_STRING("or eflags, eflags, tmp4\n");
+    }
+    if (flags & FL_OVERFLOW)
+    {
+        OUTPUT_STRING("or eflags, eflags, tmp5\n");
+    }
+
+    OUTPUT_PARAMSTRING("mov %s, tmp3\n", LLREGSTR(dst));
+
+    SR_disassemble_set_flags_AZSP(pOutput, dst, LR_TMP4, 16, 0, mnemonic, flags);
+}
+
 #undef OUTPUT_PARAMSTRING
 #undef OUTPUT_STRING

@@ -115,6 +115,7 @@ const static double const_1_0 = 1.0;
 const static double const_lg2 = 0.30102999566398119521; // log10l(2.0l)
 const static double const_ln2 = M_LN2;
 const static double const_l2e = M_LOG2E;
+const static double const_l2t = 3.32192809488736234787; // log2(10)
 const static double const_pi = M_PI;
 
 #define st cpu->_st
@@ -244,6 +245,18 @@ EXTERNC void CCALL x87_fcomp_double(CPU, uint32_t num_low, uint32_t num_high)
     num.low = num_low;
     num.high = num_high;
     X87_CMP(ST0, num.d)
+    POP_REGS;
+}
+
+/* FICOM, FICOMP: compare st0 with an integer (of 16 bits sign-extended, or 32 bits). */
+EXTERNC void CCALL x87_ficom_int32(CPU, int32_t num)
+{
+    X87_CMP(ST0, (double)num)
+}
+
+EXTERNC void CCALL x87_ficomp_int32(CPU, int32_t num)
+{
+    X87_CMP(ST0, (double)num)
     POP_REGS;
 }
 
@@ -413,6 +426,49 @@ EXTERNC int32_t CCALL x87_fist_int32(CPU)
     }
     CLEAR_X87_FLAG(X87_C1);
     return ((dval < 2147483648.0) && (dval > -2147483648.0))?((int32_t) dval):((int32_t) 0x80000000);
+}
+
+EXTERNC int16_t CCALL x87_fist_int16(CPU)
+{
+    double dval, orig;
+    int16_t ival;
+
+    switch ((st_cw >> X87_RC_SHIFT) & 3)
+    {
+    case 0: // Round to nearest (even)
+        orig = ST0;
+        dval = floor(orig);
+        if (orig - dval > 0.5)
+        {
+            dval += 1.0;
+        }
+        else if (!(orig - dval < 0.5))
+        {
+            CLEAR_X87_FLAG(X87_C1);
+            if ((dval < 32768.0) && (dval > -32768.0))
+            {
+                ival = (int16_t) dval;
+                ival += ival & 1;
+            }
+            else
+            {
+                ival = (int16_t) 0x8000;
+            }
+            return ival;
+        }
+        break;
+    case 1: // Round down (toward -infinity)
+        dval = floor(ST0);
+        break;
+    case 2: // Round up (toward +infinity)
+        dval = ceil(ST0);
+        break;
+    case 3: // Round toward zero (Truncate)
+        dval = trunc(ST0);
+        break;
+    }
+    CLEAR_X87_FLAG(X87_C1);
+    return ((dval < 32768.0) && (dval > -32768.0))?((int16_t) dval):((int16_t) 0x8000);
 }
 
 EXTERNC int16_t CCALL x87_fistp_int16(CPU)
@@ -713,6 +769,26 @@ EXTERNC void CCALL x87_fldl2e_void(CPU)
 {
     PUSH_REGS;
     ST0 = const_l2e;
+}
+
+/* FLDL2T: push log2(10). */
+EXTERNC void CCALL x87_fldl2t_void(CPU)
+{
+    PUSH_REGS;
+    ST0 = const_l2t;
+}
+
+/* FINCSTP, FDECSTP: rotate the stack top (no register is freed or tagged). */
+EXTERNC void CCALL x87_fincstp_void(CPU)
+{
+    st_top = (st_top + 1) & 7;
+    CLEAR_X87_FLAG(X87_C1);
+}
+
+EXTERNC void CCALL x87_fdecstp_void(CPU)
+{
+    st_top = (st_top + 7) & 7;
+    CLEAR_X87_FLAG(X87_C1);
 }
 
 /* FLDPI: push pi. */
@@ -1258,6 +1334,13 @@ EXTERNC void CCALL x87_fpatan_void(CPU)
 EXTERNC void CCALL x87_fyl2x_void(CPU)
 {
     ST1 *= log2(ST0);
+    POP_REGS;
+}
+
+/* FYL2XP1: st1 = st1 * log2(st0 + 1), pop (log1p keeps the precision of a small st0). */
+EXTERNC void CCALL x87_fyl2xp1_void(CPU)
+{
+    ST1 *= log1p(ST0) * M_LOG2E;
     POP_REGS;
 }
 

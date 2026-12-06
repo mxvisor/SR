@@ -57,10 +57,13 @@ funcv x87_fidivr_int32 $, num
 funcv x87_fild_int32 $, num
 funcv x87_fild_int64 $, num_low, num_high
 
+funcv x87_ficom_int32 $, num
+funcv x87_ficomp_int32 $, num
 funcv x87_fimul_int32 $, num
 
 funcv x87_fninit_void $
 
+func x87_fist_int16 $
 func x87_fist_int32 $
 func x87_fistp_int16 $
 func x87_fistp_int32 $
@@ -90,6 +93,9 @@ funcv x87_fpatan_void $
 
 funcv x87_f2xm1_void $
 funcv x87_fldl2e_void $
+funcv x87_fldl2t_void $
+funcv x87_fincstp_void $
+funcv x87_fdecstp_void $
 funcv x87_fldpi_void $
 funcv x87_fprem_void $
 funcv x87_fprem1_void $
@@ -140,6 +146,7 @@ funcv x87_fxch_st $, num
 funcv x87_fcmov_st $, cond, num
 
 funcv x87_fyl2x_void $
+funcv x87_fyl2xp1_void $
 
 
 funcv x87_facos_void $
@@ -298,8 +305,20 @@ macro FIMUL_INT32 num
 endm
 
 
+macro FIST_INT16
+    call x87_fist_int16 $
+endm
+
 macro FIST_INT32
     call x87_fist_int32 $
+endm
+
+macro FICOM_INT32 num
+    call x87_ficom_int32 $, \num
+endm
+
+macro FICOMP_INT32 num
+    call x87_ficomp_int32 $, \num
 endm
 
 macro FISTP_INT16
@@ -394,6 +413,18 @@ endm
 
 macro FLDL2E_VOID
     call x87_fldl2e_void $
+endm
+
+macro FLDL2T_VOID
+    call x87_fldl2t_void $
+endm
+
+macro FINCSTP_VOID
+    call x87_fincstp_void $
+endm
+
+macro FDECSTP_VOID
+    call x87_fdecstp_void $
 endm
 
 macro FLDPI_VOID
@@ -562,6 +593,10 @@ endm
 
 macro FYL2X_VOID
     call x87_fyl2x_void $
+endm
+
+macro FYL2XP1_VOID
+    call x87_fyl2xp1_void $
 endm
 
 
