@@ -4474,6 +4474,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("add esi, esi, tmp3\n");
                         OUTPUT_STRING("add edi, edi, tmp3\n");
 
+                        // the helper inserts the result into tmp6: only the flags are used
+                        OUTPUT_STRING("mov tmp6, 0\n");
                         SR_llasm_helper_add_8l(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
                     else
@@ -4514,6 +4516,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("load16z tmp1, tmp1, 1\n");
                         OUTPUT_STRING("load16z tmp2, tmp2, 1\n");
 
+                        // the helper inserts the result into tmp6: only the flags are used
+                        OUTPUT_STRING("mov tmp6, 0\n");
                         SR_llasm_helper_add_16(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
 
@@ -4530,6 +4534,8 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_STRING("add esi, esi, tmp3\n");
                         OUTPUT_STRING("add edi, edi, tmp3\n");
 
+                        // the helper inserts the result into tmp6: only the flags are used
+                        OUTPUT_STRING("mov tmp6, 0\n");
                         SR_llasm_helper_add_16(UD_Icmp, LR_TMP6, LR_TMP1, LR_TMP2, 0);
                     }
                     else
