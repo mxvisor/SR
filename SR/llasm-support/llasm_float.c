@@ -1612,6 +1612,7 @@ EXTERNC void CCALL x87_frndint_void(CPU)
         dval = (orig < 0.0) ? ceil(orig) : floor(orig);
         break;
     }
+    if (dval == 0.0) dval = copysign(0.0, orig);    // a zero keeps the sign of the operand
     ST0 = dval;
     CLEAR_X87_FLAG(X87_C1);
 }
