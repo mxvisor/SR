@@ -63,6 +63,28 @@ static void SR_write_output_line(output_data *item, void *data)
             return;
         }
 
+        // the data of a code section is written without the instructions between its pieces: a piece
+        // starts where its address is modulo 4, so a "dalign 4" in it (a table's label) adds nothing
+        // and the piece stays one run of bytes (a table read from an address before its label, or
+        // across its end, reads the bytes it reads in the original)
+        if ( !real_mode && (section[DATA->Entry].type == ST_CODE) && (item->type != OT_NONE) && (item->align <= 4) )
+        {
+            output_data *previous;
+
+            previous = (item->ofs != 0) ? section_output_list_FindEntryLower(DATA->Entry, item->ofs) : NULL;
+            if ( (item->ofs == 0) || ((previous != NULL) && (previous->type == OT_INSTRUCTION)) )
+            {
+                uint_fast32_t pad;
+
+                fprintf(DATA->fout, "dalign 4\n");
+                for (pad = 0; pad < ((section[DATA->Entry].start + item->ofs) & 3); pad++)
+                {
+                    fprintf(DATA->fout, "db 0\n");
+                }
+                item->align = 0;
+            }
+        }
+
         if ( item->align != 0 )
         {
             fprintf(DATA->fout, "dalign %i\n", item->align);
