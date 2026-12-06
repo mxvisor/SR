@@ -3724,11 +3724,17 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[1].type == UD_OP_REG)
                         {
-                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                            // the bit index is signed: the word at the address + (index >> 4) * 2
+                            OUTPUT_PARAMSTRING("ext16s tmp3, %s\n", X862LLSTR(ud_obj.operand[1].base));
+                            OUTPUT_STRING("ashr tmp3, tmp3, 4\n");
+                            OUTPUT_STRING("shl tmp3, tmp3, 1\n");
+                            OUTPUT_STRING("add tmpadr, tmpadr, tmp3\n");
 
                             SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
 
-                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x0f\n", X86REGSTR(ud_obj.operand[1].base));
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x0f\n", X862LLSTR(ud_obj.operand[1].base));
 
                             if (flags_to_write & FL_CARRY)
                             {
@@ -3906,23 +3912,29 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[1].type == UD_OP_REG)
                         {
-                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                            SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                            // the bit index is signed: the word at the address + (index >> 4) * 2
+                            OUTPUT_PARAMSTRING("ext16s tmp3, %s\n", X862LLSTR(ud_obj.operand[1].base));
+                            OUTPUT_STRING("ashr tmp3, tmp3, 4\n");
+                            OUTPUT_STRING("shl tmp3, tmp3, 1\n");
+                            OUTPUT_STRING("add tmpadr, tmpadr, tmp3\n");
 
                             SR_disassemble_read_mem_halfword(cOutput, &memadr, LR_TMP1, READ16TO32ZERO);
+
+                            OUTPUT_PARAMSTRING("and tmp2, %s, 0x0f\n", X862LLSTR(ud_obj.operand[1].base));
 
                             if (flags_to_write & FL_CARRY)
                             {
                                 SR_disassemble_change_flags(pOutput, FL_CARRY, 0, 0);
 
-                                OUTPUT_PARAMSTRING("and tmp2, %s, 0x0f\n", X86REGSTR(ud_obj.operand[1].base));
                                 OUTPUT_STRING("lshr tmp4, tmp1, tmp2\n");
                                 OUTPUT_STRING("and tmp4, tmp4, CF\n");
                                 OUTPUT_STRING("or eflags, eflags, tmp4\n");
                             }
 
                             OUTPUT_STRING("mov tmp4, 0x1\n");
-                            OUTPUT_PARAMSTRING("shl tmp4, tmp4, %s\n", X86REGSTR(ud_obj.operand[1].base));
-                            OUTPUT_STRING("and tmp4, tmp4, 0x0f\n");
+                            OUTPUT_STRING("shl tmp4, tmp4, tmp2\n");
                             OUTPUT_STRING("or tmp1, tmp1, tmp4\n");
 
                             SR_disassemble_write_mem_halfword(cOutput, &memadr, LR_TMP1);
