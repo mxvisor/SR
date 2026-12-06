@@ -3542,5 +3542,170 @@ static void SR_llasm_helper_shxd_16(enum ud_mnemonic_code mnemonic, enum ll_regs
     SR_disassemble_set_flags_AZSP(pOutput, dst, LR_TMP4, 16, 0, mnemonic, flags);
 }
 
+// shl, shr, sar, rol, ror by cl of the size-bit value in LR_TMP1 (zero-extended); the result
+// in LR_TMP1 (zero-extended)
+// the count is cl masked to 5 bits: 0 changes neither the value nor the flags
+// shifts: CF (the last bit shifted out; 0 for a shl/shr of 8 or 16 bits by more than the size),
+// OF (defined for a count of 1: shl - the sign xor CF, shr - the sign before, sar - 0), SF, ZF,
+// PF; AF is undefined
+// rotations: CF, OF (defined for a count of 1: rol - the sign xor CF, ror - the two top bits xored)
+// trashes LR_TMP2 - LR_TMP6
+static void SR_llasm_helper_shift_cl(enum ud_mnemonic_code mnemonic, unsigned int size)
+{
+    uint_fast32_t flags;
+    uint32_t mask;
+
+    mask = (size == 32) ? 0xffffffff : ((1u << size) - 1);
+
+    if ((mnemonic == UD_Irol) || (mnemonic == UD_Iror))
+    {
+        flags = Tflags_to_write & (FL_CARRY | FL_OVERFLOW);
+    }
+    else
+    {
+        flags = Tflags_to_write & (FL_CARRY | FL_OVERFLOW | FL_SIGN | FL_ZERO | FL_PARITY);
+    }
+
+    OUTPUT_STRING("and tmp2, ecx, 0x1f\n");
+    OUTPUT_STRING("ifnz tmp2\n");
+
+    if ((mnemonic == UD_Irol) || (mnemonic == UD_Iror))
+    {
+        // tmp3: the result, tmp4: CF
+        OUTPUT_PARAMSTRING("and tmp5, tmp2, %i\n", size - 1);
+        OUTPUT_PARAMSTRING("sub tmp6, %i, tmp5\n", size);
+        OUTPUT_PARAMSTRING("and tmp6, tmp6, %i\n", size - 1);
+        OUTPUT_PARAMSTRING("%s tmp3, tmp1, tmp5\n", (mnemonic == UD_Irol) ? "shl" : "lshr");
+        OUTPUT_PARAMSTRING("%s tmp6, tmp1, tmp6\n", (mnemonic == UD_Irol) ? "lshr" : "shl");
+        OUTPUT_STRING("or tmp3, tmp3, tmp6\n");
+        if (size != 32)
+        {
+            OUTPUT_PARAMSTRING("and tmp3, tmp3, 0x%x\n", mask);
+        }
+
+        if (mnemonic == UD_Irol)
+        {
+            OUTPUT_STRING("and tmp4, tmp3, 1\n");
+        }
+        else
+        {
+            OUTPUT_PARAMSTRING("lshr tmp4, tmp3, %i\n", size - 1);
+        }
+
+        if (flags & FL_OVERFLOW)
+        {
+            // tmp5: OF
+            if (mnemonic == UD_Irol)
+            {
+                OUTPUT_PARAMSTRING("lshr tmp5, tmp3, %i\n", size - 1);
+                OUTPUT_STRING("xor tmp5, tmp5, tmp4\n");
+            }
+            else
+            {
+                OUTPUT_PARAMSTRING("lshr tmp5, tmp3, %i\n", size - 2);
+                OUTPUT_STRING("xor tmp5, tmp5, tmp4\n");
+                OUTPUT_STRING("and tmp5, tmp5, 1\n");
+            }
+            OUTPUT_STRING("cmovz tmp5, tmp5, 0, OF\n");
+        }
+    }
+    else
+    {
+        // tmp6: the value to shift (sign-extended for sar), tmp3: the result, tmp4: CF
+        if ((mnemonic == UD_Isar) && (size != 32))
+        {
+            OUTPUT_PARAMSTRING("shl tmp6, tmp1, %i\n", 32 - size);
+            OUTPUT_PARAMSTRING("ashr tmp6, tmp6, %i\n", 32 - size);
+        }
+        else
+        {
+            OUTPUT_STRING("mov tmp6, tmp1\n");
+        }
+
+        OUTPUT_PARAMSTRING("%s tmp3, tmp6, tmp2\n", (mnemonic == UD_Ishl) ? "shl" : ((mnemonic == UD_Ishr) ? "lshr" : "ashr"));
+        if (size != 32)
+        {
+            OUTPUT_PARAMSTRING("and tmp3, tmp3, 0x%x\n", mask);
+        }
+
+        // the last bit out: shl - bit (size - 1) of the value shifted by count - 1,
+        // shr, sar - bit 0 of the value shifted by count - 1
+        OUTPUT_STRING("sub tmp5, tmp2, 1\n");
+        OUTPUT_PARAMSTRING("%s tmp4, tmp6, tmp5\n", (mnemonic == UD_Ishl) ? "shl" : ((mnemonic == UD_Ishr) ? "lshr" : "ashr"));
+        if (mnemonic == UD_Ishl)
+        {
+            OUTPUT_PARAMSTRING("lshr tmp4, tmp4, %i\n", size - 1);
+        }
+        OUTPUT_STRING("and tmp4, tmp4, 1\n");
+
+        if (flags & FL_OVERFLOW)
+        {
+            // tmp5: OF
+            if (mnemonic == UD_Ishl)
+            {
+                OUTPUT_PARAMSTRING("lshr tmp5, tmp3, %i\n", size - 1);
+                OUTPUT_STRING("xor tmp5, tmp5, tmp4\n");
+                OUTPUT_STRING("cmovz tmp5, tmp5, 0, OF\n");
+            }
+            else if (mnemonic == UD_Ishr)
+            {
+                OUTPUT_PARAMSTRING("lshr tmp5, tmp1, %i\n", size - 1);
+                OUTPUT_STRING("cmovz tmp5, tmp5, 0, OF\n");
+            }
+            else
+            {
+                OUTPUT_STRING("mov tmp5, 0\n");
+            }
+        }
+    }
+
+    if (flags)
+    {
+        SR_disassemble_change_flags(pOutput, flags, 0, 0);
+        pOutput += strlen(pOutput);
+    }
+    if (flags & FL_CARRY)
+    {
+        OUTPUT_STRING("or eflags, eflags, tmp4\n");
+    }
+    if (flags & FL_OVERFLOW)
+    {
+        OUTPUT_STRING("or eflags, eflags, tmp5\n");
+    }
+
+    OUTPUT_STRING("mov tmp1, tmp3\n");
+
+    SR_disassemble_set_flags_AZSP(pOutput, LR_TMP1, LR_TMP3, size, 0, mnemonic, flags);
+    pOutput += strlen(pOutput);
+
+    OUTPUT_STRING("endif\n");
+}
+
+// rep lods of 8, 16 or 32 bits: al/ax/eax = the last element; esi moves by ecx elements,
+// ecx = 0 (repe, repne act as rep: lods does not change the flags)
+// trashes LR_TMP1, LR_TMP2, LR_TMP3
+static void SR_llasm_helper_rep_lods(unsigned int size)
+{
+    OUTPUT_STRING("ifnz ecx\n");
+    OUTPUT_STRING("and tmp2, eflags, DF\n");
+    OUTPUT_PARAMSTRING("cmovz tmp2, tmp2, %i, %i\n", size / 8, -(int)(size / 8));
+    // tmp3: the address of the last element
+    OUTPUT_STRING("sub tmp3, ecx, 1\n");
+    OUTPUT_STRING("mul tmp3, tmp3, tmp2\n");
+    OUTPUT_STRING("add tmp3, esi, tmp3\n");
+    if (size == 32)
+    {
+        OUTPUT_STRING("load eax, tmp3, 1\n");
+    }
+    else
+    {
+        OUTPUT_PARAMSTRING("load%iz tmp1, tmp3, 1\n", size);
+        OUTPUT_PARAMSTRING("%s eax, eax, tmp1\n", (size == 16) ? "ins16" : "ins8ll");
+    }
+    OUTPUT_STRING("add esi, tmp3, tmp2\n");
+    OUTPUT_STRING("mov ecx, 0\n");
+    OUTPUT_STRING("endif\n");
+}
+
 #undef OUTPUT_PARAMSTRING
 #undef OUTPUT_STRING

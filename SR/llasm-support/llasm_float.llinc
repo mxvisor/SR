@@ -68,6 +68,12 @@ func x87_fist_int32 $
 func x87_fistp_int16 $
 func x87_fistp_int32 $
 func x87_fistp_int64 $
+func x87_fisttp_int16 $
+func x87_fisttp_int32 $
+func x87_fisttp_int64 $
+
+funcv x87_fbld_bcd $, state
+funcv x87_fbstp_bcd $, state
 
 funcv x87_fisub_int32 $, num
 funcv x87_fisubr_int32 $, num
@@ -331,6 +337,26 @@ endm
 
 macro FISTP_INT64
     call x87_fistp_int64 $
+endm
+
+macro FISTTP_INT16
+    call x87_fisttp_int16 $
+endm
+
+macro FISTTP_INT32
+    call x87_fisttp_int32 $
+endm
+
+macro FISTTP_INT64
+    call x87_fisttp_int64 $
+endm
+
+macro FBLD_BCD state
+    call x87_fbld_bcd $, \state
+endm
+
+macro FBSTP_BCD state
+    call x87_fbstp_bcd $, \state
 endm
 
 

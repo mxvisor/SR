@@ -5858,6 +5858,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
                 {
+                    SR_llasm_helper_rep_lods(8);
                 }
                 else
                 {
@@ -5878,6 +5879,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
                 {
+                    SR_llasm_helper_rep_lods(32);
                 }
                 else
                 {
@@ -5894,6 +5896,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
                 if (ud_obj.pfx_rep || ud_obj.pfx_repe || ud_obj.pfx_repne)
                 {
+                    SR_llasm_helper_rep_lods(16);
                 }
                 else
                 {
@@ -7921,6 +7924,47 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             break;
         case UD_Irol:
         case UD_Iror:
+        case UD_Ishl:
+        case UD_Isar:
+        case UD_Ishr:
+            {
+                /* a count in cl with the flags read: the value through tmp1 (any size, a register
+                 * or memory); otherwise below, where the flags of a count in cl are not calculated */
+                unsigned int size;
+
+                size = ud_obj.operand[0].size;
+
+                if (ud_obj.operand[1].type == UD_OP_REG &&
+                    (flags_to_write & (FL_CARRY | FL_OVERFLOW | (((ud_obj.mnemonic == UD_Irol) || (ud_obj.mnemonic == UD_Iror)) ? 0 : (FL_SIGN | FL_ZERO | FL_PARITY)))) &&
+                    (size == 32 || size == 16 || size == 8) &&
+                    (ud_obj.operand[0].type == UD_OP_REG || ud_obj.operand[0].type == UD_OP_MEM))
+                {
+                    if (ud_obj.operand[0].type == UD_OP_REG)
+                    {
+                        SR_llasm_helper_get_reg(ud_obj.operand[0].base, LR_TMP1);
+                    }
+                    else
+                    {
+                        SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+                        SR_llasm_helper_read_mem(&memadr, size, LR_TMP1);
+                    }
+
+                    SR_llasm_helper_shift_cl(ud_obj.mnemonic, size);
+
+                    if (ud_obj.operand[0].type == UD_OP_REG)
+                    {
+                        SR_llasm_helper_set_reg(ud_obj.operand[0].base, LR_TMP1);
+                    }
+                    else
+                    {
+                        SR_llasm_helper_write_mem(&memadr, size, LR_TMP1);
+                    }
+                    break;
+                }
+
+                if (ud_obj.mnemonic != UD_Irol && ud_obj.mnemonic != UD_Iror) goto shift_main;
+            }
+        // rol, ror: falls through
             {
                 /* CF - modified, OF - modified for 1-bit shifts, else not modified */
 
@@ -8230,9 +8274,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
 
             }
             break;
-        case UD_Ishl:
-        case UD_Isar:
-        case UD_Ishr:
+        shift_main:
             {
                 /* SF,ZF,PF,CF - modified, AF - undefined, OF - modified for 1-bit shifts, else undefined */
 
@@ -10309,8 +10351,12 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
             }
             break;
         case UD_Ifistp:
+        case UD_Ifisttp:
             {
-                /* no flags affected */
+                /* no flags affected; fisttp (SSE3) truncates, whatever the rounding control */
+                const char *fistp;
+
+                fistp = (ud_obj.mnemonic == UD_Ifisttp) ? "FISTTP" : "FISTP";
 
                 //if (flags_to_write)
                 //{
@@ -10326,7 +10372,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     {
                         if (ud_obj.operand[0].size == 64)
                         {
-                            OUTPUT_STRING("FISTP_INT64\n");
+                            OUTPUT_PARAMSTRING("%s_INT64\n", fistp);
 
                             OUTPUT_STRING("load tmp1, tmp0, 4\n");
                             OUTPUT_STRING("add tmpadr, tmp0, 4\n");
@@ -10338,7 +10384,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[0].size == 32)
                         {
-                            OUTPUT_STRING("FISTP_INT32\n");
+                            OUTPUT_PARAMSTRING("%s_INT32\n", fistp);
 
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
@@ -10346,7 +10392,7 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         }
                         else if (ud_obj.operand[0].size == 16)
                         {
-                            OUTPUT_STRING("FISTP_INT16\n");
+                            OUTPUT_PARAMSTRING("%s_INT16\n", fistp);
 
                             SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_WRITE, ZERO_EXTEND, &memadr);
 
@@ -10355,6 +10401,19 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     }
                 }
 
+            }
+            break;
+        case UD_Ifbld:
+        case UD_Ifbstp:
+            {
+                /* no flags affected; 18-digit packed BCD, 10 bytes */
+
+                if (ud_obj.operand[0].type == UD_OP_MEM && ud_obj.operand[1].type == UD_NONE)
+                {
+                    SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
+
+                    OUTPUT_PARAMSTRING("%s %s\n", (ud_obj.mnemonic == UD_Ifbld) ? "FBLD_BCD" : "FBSTP_BCD", memadr.madr);
+                }
             }
             break;
         case UD_Ifld:

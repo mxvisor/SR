@@ -1193,6 +1193,131 @@ EXTERNC void CCALL x87_fstp_ldouble(CPU, uint8_t *state)
     POP_REGS;
 }
 
+/* FISTTP (SSE3): FISTP that truncates, whatever the rounding control */
+EXTERNC int16_t CCALL x87_fisttp_int16(CPU)
+{
+    uint32_t cw;
+    int16_t ival;
+
+    cw = st_cw;
+    st_cw |= 3 << X87_RC_SHIFT;
+    ival = x87_fistp_int16(cpu);
+    st_cw = cw;
+    return ival;
+}
+
+EXTERNC int32_t CCALL x87_fisttp_int32(CPU)
+{
+    uint32_t cw;
+    int32_t ival;
+
+    cw = st_cw;
+    st_cw |= 3 << X87_RC_SHIFT;
+    ival = x87_fistp_int32(cpu);
+    st_cw = cw;
+    return ival;
+}
+
+EXTERNC uint32_t CCALL x87_fisttp_int64(CPU)
+{
+    uint32_t cw, res;
+
+    cw = st_cw;
+    st_cw |= 3 << X87_RC_SHIFT;
+    res = x87_fistp_int64(cpu);
+    st_cw = cw;
+    return res;
+}
+
+/* FBLD: pushes the 18-digit packed BCD number at state (bytes 0-8: two digits each, the low
+ * digit in the low nibble, byte 0 the least significant; byte 9: the sign in bit 7) */
+EXTERNC void CCALL x87_fbld_bcd(CPU, const uint8_t *state)
+{
+    int64_t ival;
+    int index;
+
+    ival = 0;
+    for (index = 8; index >= 0; index--)
+    {
+        ival = ival * 100 + (state[index] >> 4) * 10 + (state[index] & 0x0f);
+    }
+
+    PUSH_REGS;
+    if (state[9] & 0x80)
+    {
+        ival = -ival;
+        ST0 = (ival == 0) ? -0.0 : (double)ival;
+    }
+    else
+    {
+        ST0 = (double)ival;
+    }
+    /* as FILD of a qword: keep the integer too */
+    cpu->_st_i64[st_top] = ival;
+    cpu->_st_i64_valid |= 1u << st_top;
+}
+
+/* FBSTP: stores ST0 rounded by the rounding control as an 18-digit packed BCD number at
+ * state and pops; a NaN or a number out of range is stored as the packed BCD indefinite */
+EXTERNC void CCALL x87_fbstp_bcd(CPU, uint8_t *state)
+{
+    double orig, dval;
+    uint64_t uval;
+    int index, negative;
+
+    orig = ST0;
+    negative = signbit(orig) ? 1 : 0;
+
+    if (((cpu->_st_i64_valid >> st_top) & 1) && ((double)cpu->_st_i64[st_top] == orig))
+    {
+        dval = (double)cpu->_st_i64[st_top];
+        uval = (cpu->_st_i64[st_top] < 0) ? -(uint64_t)cpu->_st_i64[st_top] : (uint64_t)cpu->_st_i64[st_top];
+    }
+    else
+    {
+        switch ((st_cw >> X87_RC_SHIFT) & 3)
+        {
+        case 0: // Round to nearest (even)
+            dval = floor(orig);
+            if ((orig - dval > 0.5) || ((orig - dval == 0.5) && (fmod(dval, 2.0) != 0.0)))
+            {
+                dval += 1.0;
+            }
+            break;
+        case 1: // Round down (toward -infinity)
+            dval = floor(orig);
+            break;
+        case 2: // Round up (toward +infinity)
+            dval = ceil(orig);
+            break;
+        default: // Round toward zero (Truncate)
+            dval = trunc(orig);
+            break;
+        }
+        uval = ((dval < 1e18) && (dval > -1e18)) ? (uint64_t)fabs(dval) : 0;
+    }
+    POP_REGS;
+
+    if (!((dval < 1e18) && (dval > -1e18)) || (uval > UINT64_C(999999999999999999)))
+    {
+        for (index = 0; index < 7; index++)
+        {
+            state[index] = 0;
+        }
+        state[7] = 0xc0;
+        state[8] = 0xff;
+        state[9] = 0xff;
+        return;
+    }
+
+    for (index = 0; index < 9; index++)
+    {
+        state[index] = (uint8_t)((uval % 10) | (((uval / 10) % 10) << 4));
+        uval /= 100;
+    }
+    state[9] = negative ? 0x80 : 0;
+}
+
 EXTERNC void CCALL x87_fstp_st(CPU, int num)
 {
     ST(num) = ST0;
