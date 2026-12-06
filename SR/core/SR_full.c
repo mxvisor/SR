@@ -484,6 +484,78 @@ static int SR_flow_edges_add(Flow_edge **edges, uint_fast32_t *count, uint_fast3
     return 1;
 }
 
+// How a region ends, for the walk through a callee (SR_callee_rets)
+#define RE_FALLS        1   // execution goes on to the next region
+#define RE_RET          2   // ret, retf, iret
+
+// The regions that end with a ret in the routine that starts with the region 'callee': the walk
+// follows the jumps and the fall-throughs (a call inside the routine goes on at its return point, a
+// jump into another routine takes its rets as the callee's); it cannot follow an indirect jump, so
+// the rets behind a jump table are not found. Each callee is walked once: its rets are kept in
+// 'rets' from first[callee], number[callee] of them
+static int SR_callee_rets(uint_fast32_t callee, uint_fast32_t count, const unsigned char *ends, const uint_fast32_t *jump_target,
+                          uint_fast32_t *first, uint_fast32_t *number, uint_fast32_t **rets, uint_fast32_t *rets_count, uint_fast32_t *rets_capacity,
+                          uint_fast32_t *stack, unsigned char *visited)
+{
+    uint_fast32_t depth, i, touched_first;
+
+    if (first[callee] != (uint_fast32_t) -1) return 1;
+
+    first[callee] = *rets_count;
+    touched_first = *rets_count;
+    depth = 0;
+    stack[depth++] = callee;
+    visited[callee] = 1;
+
+    // 'visited' is cleared at the end from the regions put on the stack: they are kept after the
+    // stack in 'stack' (it has room for every region twice)
+    {
+        uint_fast32_t seen = 0;
+        uint_fast32_t *seen_list = stack + count;
+
+        seen_list[seen++] = callee;
+
+        while (depth != 0)
+        {
+            i = stack[--depth];
+
+            if (ends[i] & RE_RET)
+            {
+                if (*rets_count == *rets_capacity)
+                {
+                    uint_fast32_t *newrets;
+
+                    *rets_capacity = (*rets_capacity) ? (*rets_capacity) * 2 : 1024;
+                    newrets = (uint_fast32_t *) realloc(*rets, (*rets_capacity) * sizeof(uint_fast32_t));
+                    if (newrets == NULL) return 0;
+                    *rets = newrets;
+                }
+                (*rets)[(*rets_count)++] = i;
+            }
+
+            if ((ends[i] & RE_FALLS) && i + 1 < count && !visited[i + 1])
+            {
+                visited[i + 1] = 1;
+                stack[depth++] = i + 1;
+                seen_list[seen++] = i + 1;
+            }
+
+            if (jump_target[i] != (uint_fast32_t) -1 && !visited[jump_target[i]])
+            {
+                visited[jump_target[i]] = 1;
+                stack[depth++] = jump_target[i];
+                seen_list[seen++] = jump_target[i];
+            }
+        }
+
+        for (i = 0; i < seen; i++) visited[seen_list[i]] = 0;
+    }
+
+    number[callee] = *rets_count - touched_first;
+
+    return 1;
+}
+
 static int SR_llasm_propagate_flags(unsigned int Entry)
 {
     region_data *region, **regions;
@@ -492,6 +564,8 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
     uint_fast32_t count, capacity, edge_count, edge_capacity, i, k, index, target_ofs;
     uint_fast32_t *queue, queue_head, queue_tail;
     unsigned char *queued;
+    unsigned char *ends;
+    uint_fast32_t *jump_target, *call_target, *rets_first, *rets_number, *rets, rets_count, rets_capacity, *walk;
     int ret, falls;
 
     ret = 0;
@@ -499,6 +573,15 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
     edges = NULL;
     queue = NULL;
     queued = NULL;
+    ends = NULL;
+    jump_target = NULL;
+    call_target = NULL;
+    rets_first = NULL;
+    rets_number = NULL;
+    rets = NULL;
+    rets_count = 0;
+    rets_capacity = 0;
+    walk = NULL;
     count = 0;
     capacity = 0;
     edge_count = 0;
@@ -520,10 +603,20 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
 
     if (count == 0) return 0;
 
+    ends = (unsigned char *) calloc(count, 1);
+    jump_target = (uint_fast32_t *) malloc(count * sizeof(uint_fast32_t));
+    call_target = (uint_fast32_t *) malloc(count * sizeof(uint_fast32_t));
+    if (ends == NULL || jump_target == NULL || call_target == NULL) { ret = 3; goto done; }
+    for (i = 0; i < count; i++)
+    {
+        jump_target[i] = (uint_fast32_t) -1;
+        call_target[i] = (uint_fast32_t) -1;
+    }
+
     // edges between the regions
     for (i = 0; i < count; i++)
     {
-        int decoded;
+        int decoded, is_call;
 
         output = section_output_list_FindEntryEqual(Entry, regions[i]->end_ofs);
         if (output == NULL || output->type != OT_INSTRUCTION) continue;
@@ -533,10 +626,20 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
         if (decoded != (int)(output->len + 1)) continue;
 
         falls = 1;
+        is_call = 0;
         target_ofs = (uint_fast32_t) -1;
 
         switch (ud_obj.mnemonic)
         {
+            case UD_Icall:
+                // a near call to a constant address: the flags read at its return point are the
+                // ones its callee leaves (MSVC's and Watcom's CRT return results in them)
+                is_call = 1;
+                if (ud_obj.operand[0].type == UD_OP_JIMM && ud_obj.operand[0].size == 32)
+                {
+                    target_ofs = ud_obj.operand[0].lval.sdword + (uint_fast32_t) ud_obj.pc - section[Entry].start;
+                }
+                break;
             case UD_Ijmp:
                 falls = 0;
                 // fallthrough
@@ -563,6 +666,7 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
             case UD_Iiretw:
             case UD_Iiretq:
                 falls = 0;
+                ends[i] |= RE_RET;
                 break;
             default:
                 break;
@@ -570,14 +674,63 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
 
         if (target_ofs != (uint_fast32_t) -1 && SR_region_find(regions, count, target_ofs, &index))
         {
-            if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, index, i)) { ret = 3; goto done; }
+            if (is_call)
+            {
+                call_target[i] = index;
+            }
+            else
+            {
+                jump_target[i] = index;
+                if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, index, i)) { ret = 3; goto done; }
+            }
         }
 
         if (falls && i + 1 < count && regions[i + 1]->begin_ofs == output->ofs + output->len + 1)
         {
-            if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, i + 1, i)) { ret = 3; goto done; }
+            ends[i] |= RE_FALLS;
+
+            // the edge of a call to its return point is put below
+            if (call_target[i] == (uint_fast32_t) -1)
+            {
+                if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, i + 1, i)) { ret = 3; goto done; }
+            }
         }
     }
+
+    // the return point of a call is entered from the rets of its callee: what it reads goes to them,
+    // not to the instructions before the call (eflags of the caller does not live through the call).
+    // A callee whose rets the walk does not find (they are behind a jump table, the routine does not
+    // return) keeps the edge from the call
+    rets_first = (uint_fast32_t *) malloc(count * sizeof(uint_fast32_t));
+    rets_number = (uint_fast32_t *) malloc(count * sizeof(uint_fast32_t));
+    walk = (uint_fast32_t *) malloc(count * 2 * sizeof(uint_fast32_t));
+    queued = (unsigned char *) calloc(count, 1);
+    if (rets_first == NULL || rets_number == NULL || walk == NULL || queued == NULL) { ret = 3; goto done; }
+    for (i = 0; i < count; i++) rets_first[i] = (uint_fast32_t) -1;
+
+    for (i = 0; i < count; i++)
+    {
+        uint_fast32_t callee;
+
+        if (call_target[i] == (uint_fast32_t) -1 || !(ends[i] & RE_FALLS)) continue;
+
+        callee = call_target[i];
+        if (!SR_callee_rets(callee, count, ends, jump_target, rets_first, rets_number, &rets, &rets_count, &rets_capacity, walk, queued)) { ret = 3; goto done; }
+
+        if (rets_number[callee] == 0)
+        {
+            if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, i + 1, i)) { ret = 3; goto done; }
+        }
+        else
+        {
+            for (k = 0; k < rets_number[callee]; k++)
+            {
+                if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, i + 1, rets[rets_first[callee] + k])) { ret = 3; goto done; }
+            }
+        }
+    }
+    free(queued);
+    queued = NULL;
 
     if (edge_count == 0) goto done;
 
@@ -662,6 +815,13 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
 
 done:
     SR_llasm_dry_run = 0;
+    free(ends);
+    free(jump_target);
+    free(call_target);
+    free(rets_first);
+    free(rets_number);
+    free(rets);
+    free(walk);
     free(regions);
     free(edges);
     free(queue);
