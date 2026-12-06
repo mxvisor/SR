@@ -698,7 +698,8 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
     }
 
     // the return point of a call is entered from the rets of its callee: what it reads goes to them,
-    // not to the instructions before the call (eflags of the caller does not live through the call).
+    // not to the instructions before the call (eflags of the caller lives through the call only where
+    // the callee writes no flag, and then the callee's entry asks the call for it).
     // A callee whose rets the walk does not find (they are behind a jump table, the routine does not
     // return) keeps the edge from the call
     rets_first = (uint_fast32_t *) malloc(count * sizeof(uint_fast32_t));
@@ -712,9 +713,16 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
     {
         uint_fast32_t callee;
 
-        if (call_target[i] == (uint_fast32_t) -1 || !(ends[i] & RE_FALLS)) continue;
+        if (call_target[i] == (uint_fast32_t) -1) continue;
 
         callee = call_target[i];
+
+        // a callee that reads the flags before it writes them (it leaves the caller's flags to its
+        // own caller on a path that writes none: push/pop around a mov, a jecxz to its ret) gets
+        // them from the instructions before the call, as a jump target from the jump
+        if (!SR_flow_edges_add(&edges, &edge_count, &edge_capacity, callee, i)) { ret = 3; goto done; }
+
+        if (!(ends[i] & RE_FALLS)) continue;
         if (!SR_callee_rets(callee, count, ends, jump_target, rets_first, rets_number, &rets, &rets_count, &rets_capacity, walk, queued)) { ret = 3; goto done; }
 
         if (rets_number[callee] == 0)
