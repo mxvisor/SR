@@ -444,6 +444,145 @@ static void real16_set_vector(unsigned int Entry, uint_fast32_t offset)
     real16_add(Entry, section[Entry].start + offset, SR_seg_base((uint_fast32_t) ds) + (uint_fast32_t) dx);
 }
 
+/* The GDT of lgdt [m] (the way to the unreal mode): the bases of its code
+ * descriptors become the selectors' bases for the analysis (SR_seg_base) of a
+ * far jump or call while PE is on, as real_mode_selector of SR.cfg, which
+ * wins.  The segment of m is CS (an override) or DS (mov ds, reg after mov
+ * reg, imm or mov reg, cs; push cs / pop ds); the base of the GDT is what the
+ * code stores in [m + 2] before (mov [m + 2], e32 after shl e32, 4 of DS and
+ * add e32, imm: DS * 16 + imm; or mov dword [m + 2], imm), else the one of
+ * the image; in the sixteen instructions before.  A descriptor the code
+ * builds at run time is not seen: its base in the image is taken only when
+ * it is in the image, else real_mode_selector is still needed. */
+static int real16_read_linear(uint_fast32_t linear, uint8_t *dst, unsigned int length)
+{
+    uint_fast32_t secnum, reladr;
+
+    if (!SR_get_section_reladr(linear, &secnum, &reladr)) return 0;
+    if (reladr + length > section[secnum].size) return 0;
+    memcpy(dst, &(section[secnum].adr[reladr]), length);
+    return 1;
+}
+
+static int real16_in_image(uint_fast32_t linear)
+{
+    uint_fast32_t secnum, reladr;
+
+    return SR_get_section_reladr(linear, &secnum, &reladr) && reladr < section[secnum].size;
+}
+
+static void real16_gdt(unsigned int Entry, uint_fast32_t offset)
+{
+    const ud_operand_t *op = &(ud_obj.operand[0]);
+    uint_fast32_t at = offset, cs = SR_real_mode_cs(section[Entry].start + offset);
+    uint_fast32_t disp, gdt_base = 0, gdt_limit, index;
+    long ds = -1, add = -1;
+    int back, ds_from = 0, base_from = 0, shl = 0;  /* base_from 1: a register, 2: an immediate */
+    enum ud_type ds_reg = UD_NONE, base_reg = UD_NONE;
+    uint8_t pseudo[6];
+
+    if (op->type != UD_OP_MEM || op->base != UD_NONE || op->index != UD_NONE || op->offset != 16) return;
+    disp = op->lval.uword;
+    if (ud_obj.pfx_seg == UD_R_CS) ds = cs;
+    else if (ud_obj.pfx_seg != UD_NONE && ud_obj.pfx_seg != UD_R_DS) return;
+
+    for (back = 0; back < 16; back++)
+    {
+        output_data *prev = section_output_list_FindEntryLower(Entry, at);
+        ud_t ud;
+
+        if (prev == NULL || prev->type != OT_INSTRUCTION) break;
+        at = prev->ofs;
+        SR_ud_init(&ud, 16);
+        SR_ud_set_input(&ud, &(section[Entry].adr[at]), prev->len + 1, 0);
+        if (SR_ud_decode(&ud) == 0) break;
+        if (ud.mnemonic == UD_Icall || ud.mnemonic == UD_Iint || ud.mnemonic == UD_Iret || ud.mnemonic == UD_Iretf || ud.mnemonic == UD_Ijmp) break;
+
+        // the base of the GDT stored in [m + 2]
+        if (base_from == 0 && ud.mnemonic == UD_Imov && ud.operand[0].type == UD_OP_MEM && ud.operand[0].base == UD_NONE &&
+            ud.operand[0].index == UD_NONE && ud.operand[0].offset == 16 && ud.operand[0].lval.uword == ((disp + 2) & 0xffff) &&
+            ud.pfx_seg == ud_obj.pfx_seg)
+        {
+            if (ud.operand[1].type == UD_OP_REG && ud.operand[1].base >= UD_R_EAX && ud.operand[1].base <= UD_R_EDI)
+            {
+                base_from = 1;
+                base_reg = ud.operand[1].base;
+            }
+            else if (ud.operand[1].type == UD_OP_IMM && ud.operand[0].size == 32)
+            {
+                base_from = 2;
+                gdt_base = ud.operand[1].lval.udword;
+            }
+            else break;
+            continue;
+        }
+        if (base_from == 1 && ud.operand[0].type == UD_OP_REG && ud.operand[0].base == base_reg)
+        {
+            if (ud.mnemonic == UD_Iadd && ud.operand[1].type == UD_OP_IMM && add < 0 && !shl) add = (long)(ud.operand[1].lval.udword & 0xffffffff);
+            else if (ud.mnemonic == UD_Ishl && ud.operand[1].type == UD_OP_IMM && ud.operand[1].lval.ubyte == 4 && !shl) shl = 1;
+            else if (!shl) base_from = -1;  /* something else: not DS * 16 + imm */
+        }
+
+        // DS
+        if (ud.mnemonic == UD_Imov && ud.operand[0].type == UD_OP_REG)
+        {
+            enum ud_type dst = ud.operand[0].base;
+
+            if (dst == UD_R_DS && ds_from == 0 && ds < 0 && ud.operand[1].type == UD_OP_REG) { ds_from = 1; ds_reg = ud.operand[1].base; }
+            else if (ds_from == 1 && dst == ds_reg && ds < 0)
+            {
+                if (ud.operand[1].type == UD_OP_REG && ud.operand[1].base == UD_R_CS) ds = cs;
+                else if (ud.operand[1].type == UD_OP_IMM) ds = ud.operand[1].lval.uword;
+            }
+        }
+        else if (ud.mnemonic == UD_Ipop && ud.operand[0].type == UD_OP_REG && ud.operand[0].base == UD_R_DS && ds_from == 0 && ds < 0) ds_from = 2;
+        else if (ud.mnemonic == UD_Ipush && ds_from == 2 && ds < 0 && ud.operand[0].type == UD_OP_REG && ud.operand[0].base == UD_R_CS) ds = cs;
+    }
+    if (ds < 0) return;
+
+    if (!real16_read_linear(SR_seg_base((uint_fast32_t) ds) + disp, pseudo, 6)) return;
+    gdt_limit = pseudo[0] | (pseudo[1] << 8);
+    if (base_from == 1)
+    {
+        if (!shl || add < 0) return;
+        gdt_base = (SR_seg_base((uint_fast32_t) ds) + (uint_fast32_t) add) & 0xffffffff;
+    }
+    else if (base_from == 0)
+    {
+        gdt_base = pseudo[2] | (pseudo[3] << 8) | ((uint_fast32_t) pseudo[4] << 16) | ((uint_fast32_t) pseudo[5] << 24);
+    }
+    else if (base_from != 2) return;
+    // a 24-bit base, or a 32-bit one with o32 (66)
+    if (ud_obj.opr_mode != 32) gdt_base &= 0xffffff;
+
+    for (index = 8; index + 7 <= gdt_limit; index += 8)
+    {
+        uint8_t descriptor[8];
+        uint_fast32_t base;
+        unsigned int known;
+
+        if (!real16_read_linear(gdt_base + index, descriptor, 8)) break;
+        // present, a code segment
+        if ((descriptor[5] & 0x98) != 0x98) continue;
+        base = descriptor[2] | (descriptor[3] << 8) | ((uint_fast32_t) descriptor[4] << 16) | ((uint_fast32_t) descriptor[7] << 24);
+
+        for (known = 0; known < real_mode_num_selectors && real_mode_selectors[known][0] != index; known++);
+        if (known < real_mode_num_selectors) continue;
+        if (!real16_in_image(base))
+        {
+            fprintf(stderr, "Warning: the GDT of lgdt at 0x%x: selector %04X has base 0x%x, outside the program: real_mode_selector is needed\n",
+                    (unsigned int)(section[Entry].start + offset), (unsigned int)index, (unsigned int)base);
+            continue;
+        }
+        if (real_mode_num_selectors == SR_MAX_REAL_MODE_SELECTORS) break;
+        real_mode_selectors[real_mode_num_selectors][0] = index;
+        real_mode_selectors[real_mode_num_selectors][1] = base;
+        real_mode_num_selectors++;
+        fprintf(stderr, "real16: the GDT of lgdt at 0x%x: selector %04X, base 0x%x\n",
+                (unsigned int)(section[Entry].start + offset), (unsigned int)index, (unsigned int)base);
+    }
+}
+
 int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
 {
     uint_fast32_t first_offset = offset;
@@ -590,6 +729,10 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
 
             case UD_Iint:
                 real16_set_vector(Entry, offset);
+                break;
+
+            case UD_Ilgdt:
+                if (!ne_mode) real16_gdt(Entry, offset);
                 break;
 
             default:

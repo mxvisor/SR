@@ -306,10 +306,12 @@ static void read_cfg(void)
         {
             /* With real_mode_unreal: "SELECTOR, BASE", may be repeated.  A far
              * jump or call to a constant selector while PE is on (jmp 08h:label)
-             * goes to the base of its descriptor, which SR cannot read from the
-             * GDT the program builds: the base given here is the selector's
-             * for the analysis (SR_seg_base) instead of selector << 4.  The
-             * translated code loads CS through the runtime all the same. */
+             * goes to the base of its descriptor.  SR reads it from the GDT of
+             * lgdt when it can (real16_gdt in SR_real16.c); the base given here
+             * wins, and is needed for a descriptor the program builds at run
+             * time.  It is the selector's base for the analysis (SR_seg_base)
+             * instead of selector << 4.  The translated code loads CS through
+             * the runtime all the same. */
             char *comma = strchr(param, ',');
 
             if (comma != NULL && real_mode_num_selectors < SR_MAX_REAL_MODE_SELECTORS)
