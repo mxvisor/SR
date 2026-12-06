@@ -869,6 +869,17 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 #endif
                 break;
 
+            case UD_Iud2:
+                // #UD (MSVC: after a call that does not return, __fastfail): the flow ends
+                bound = section_bound_list_Insert(Entry, offset);
+                if (bound != NULL) bound->end = 1;
+
+                output->str = strdup(SR_ud_text(&ud_obj));
+
+                finished = 1;
+
+                break;
+
             case UD_Iint:
             case UD_Iint1:
             case UD_Iint3:

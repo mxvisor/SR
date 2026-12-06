@@ -5223,6 +5223,109 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
             }
             break;
+        case UD_Idaa:
+        case UD_Idas:
+        case UD_Iaaa:
+        case UD_Iaas:
+            {
+                /* daa, das: CF, AF, SF, ZF, PF - modified, OF - undefined (cleared);
+                 * aaa, aas: CF, AF - modified, OF, SF, ZF, PF - undefined (of al; OF cleared);
+                 * as the 386 and later do them (aaa: ax + 106h; aas: ax - 6, ah - 1) */
+                uint_fast32_t flags;
+
+                flags = flags_to_write & (FL_CARRY | FL_ADJUST | FL_SIGN | FL_ZERO | FL_PARITY | FL_OVERFLOW);
+
+                // tmp4: (al & 0x0f) > 9 or AF
+                OUTPUT_STRING("and tmp1, eax, 0xff\n");
+                OUTPUT_STRING("and tmp3, tmp1, 0x0f\n");
+                OUTPUT_STRING("cmovugt tmp3, 9, tmp4, 1, 0\n");
+                OUTPUT_STRING("and tmp5, eflags, AF\n");
+                OUTPUT_STRING("cmovz tmp5, tmp5, 0, 1\n");
+                OUTPUT_STRING("or tmp4, tmp4, tmp5\n");
+
+                if (ud_obj.mnemonic == UD_Idaa || ud_obj.mnemonic == UD_Idas)
+                {
+                    const char *op = (ud_obj.mnemonic == UD_Idaa) ? "add" : "sub";
+
+                    OUTPUT_STRING("and tmp2, eflags, CF\n");
+                    // tmp7: al +- 6
+                    OUTPUT_STRING("cmovz tmp4, tmp6, 0, 6\n");
+                    OUTPUT_PARAMSTRING("%s tmp7, tmp1, tmp6\n", op);
+                    // tmp3: CF = the old CF, or a carry (borrow) of al +- 6
+                    if (ud_obj.mnemonic == UD_Idaa)
+                    {
+                        OUTPUT_STRING("cmovugt tmp1, 0xf9, tmp3, 1, 0\n");
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("cmovult tmp1, 6, tmp3, 1, 0\n");
+                    }
+                    OUTPUT_STRING("and tmp3, tmp3, tmp4\n");
+                    OUTPUT_STRING("or tmp3, tmp3, tmp2\n");
+                    // the old al > 99h or the old CF: al +- 60h, CF
+                    OUTPUT_STRING("cmovugt tmp1, 0x99, tmp5, 1, 0\n");
+                    OUTPUT_STRING("or tmp5, tmp5, tmp2\n");
+                    OUTPUT_STRING("cmovz tmp5, tmp6, 0, 0x60\n");
+                    OUTPUT_PARAMSTRING("%s tmp7, tmp7, tmp6\n", op);
+                    OUTPUT_STRING("or tmp3, tmp3, tmp5\n");
+                    OUTPUT_STRING("ins8ll eax, eax, tmp7\n");
+                }
+                else
+                {
+                    if (ud_obj.mnemonic == UD_Iaaa)
+                    {
+                        OUTPUT_STRING("cmovz tmp4, tmp6, 0, 0x106\n");
+                        OUTPUT_STRING("add tmp7, eax, tmp6\n");
+                    }
+                    else
+                    {
+                        OUTPUT_STRING("cmovz tmp4, tmp6, 0, 6\n");
+                        OUTPUT_STRING("sub tmp7, eax, tmp6\n");
+                        OUTPUT_STRING("cmovz tmp4, tmp6, 0, 0x100\n");
+                        OUTPUT_STRING("sub tmp7, tmp7, tmp6\n");
+                    }
+                    OUTPUT_STRING("and tmp7, tmp7, 0xff0f\n");
+                    OUTPUT_STRING("ins16 eax, eax, tmp7\n");
+                    OUTPUT_STRING("mov tmp3, tmp4\n");
+                }
+
+                if (flags)
+                {
+                    SR_disassemble_change_flags(cOutput, flags, 0, 0);
+                }
+                if (flags & FL_CARRY)
+                {
+                    OUTPUT_STRING("or eflags, eflags, tmp3\n");
+                }
+                if (flags & FL_ADJUST)
+                {
+                    OUTPUT_STRING("cmovz tmp4, tmp4, 0, AF\n");
+                    OUTPUT_STRING("or eflags, eflags, tmp4\n");
+                }
+                SR_disassemble_set_flags_AZSP(cOutput, LR_TMP7, LR_TMP5, 8, 0, ud_obj.mnemonic, flags & (FL_SIGN | FL_ZERO | FL_PARITY));
+            }
+            break;
+        case UD_Iud2:
+            {
+                /* all flags modified: #UD, interrupt 6; the flow ends here, so if the
+                 * handler returns, it is to the caller (as ret) */
+
+                last_instruction = -1;
+
+                OUTPUT_STRING("INT 6\n");
+                OUTPUT_STRING("POP tmp1\n");
+                OUTPUT_STRING("tcall tmp1\n");
+            }
+            break;
+        case UD_Ixgetbv:
+            {
+                /* no flags affected: XCR0 = x87 and SSE state, no AVX (the CRT of MSVC
+                 * checks it after cpuid) */
+
+                OUTPUT_STRING("mov eax, 3\n");
+                OUTPUT_STRING("mov edx, 0\n");
+            }
+            break;
         case UD_Iint:
         case UD_Iint1:
         case UD_Iint3:
@@ -9537,6 +9640,45 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                     SR_disassemble_get_madr(cOutput, &(ud_obj.operand[0]), fixup[0], extrn[0], UD_NONE, MADR_REG, ZERO_EXTEND, &memadr);
 
                     OUTPUT_STRING("SIDT tmpadr\n");
+                }
+            }
+            break;
+        case UD_Icmpxchg8b:
+            {
+                /* ZF - modified: edx:eax == m64 ? (m64 = ecx:ebx, ZF) : (edx:eax = m64, not ZF)
+                 * (lock: one thread, nothing to lock) */
+
+                if (ud_obj.operand[0].type == UD_OP_MEM)
+                {
+                    ud_operand_t op64;
+
+                    // udis86 gives the operand no size
+                    op64 = ud_obj.operand[0];
+                    op64.size = 64;
+                    SR_disassemble_get_madr(cOutput, &op64, fixup[0], extrn[0], UD_NONE, MADR_RW, ZERO_EXTEND, &memadr);
+
+                    // tmp1:tmp2 the old value (low, high)
+                    SR_disassemble_read_mem_doubleword(cOutput, &memadr);
+                    OUTPUT_STRING("xor tmp4, tmp1, eax\n");
+                    OUTPUT_STRING("xor tmp5, tmp2, edx\n");
+                    OUTPUT_STRING("or tmp4, tmp4, tmp5\n");
+
+                    if (flags_to_write & FL_ZERO)
+                    {
+                        OUTPUT_STRING("and eflags, eflags, ~ZF\n");
+                        OUTPUT_STRING("cmovz tmp4, tmp5, ZF, 0\n");
+                        OUTPUT_STRING("or eflags, eflags, tmp5\n");
+                    }
+
+                    // the memory first (its address may use eax or edx), then edx:eax =
+                    // the old value (when equal, it is edx:eax already)
+                    OUTPUT_STRING("mov tmp6, tmp1\n");
+                    OUTPUT_STRING("mov tmp7, tmp2\n");
+                    OUTPUT_STRING("cmovz tmp4, tmp1, ebx, tmp1\n");
+                    OUTPUT_STRING("cmovz tmp4, tmp2, ecx, tmp2\n");
+                    SR_disassemble_write_mem_doubleword(cOutput, &memadr);
+                    OUTPUT_STRING("mov eax, tmp6\n");
+                    OUTPUT_STRING("mov edx, tmp7\n");
                 }
             }
             break;
