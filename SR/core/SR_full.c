@@ -556,6 +556,61 @@ static int SR_callee_rets(uint_fast32_t callee, uint_fast32_t count, const unsig
     return 1;
 }
 
+// The regions a jump through a table of addresses goes to (jmp dword [eax*4+table], a switch): the
+// entries are the offsets around the address of the operand, a run of them up to the next label.
+// The address is the table's start, or the entry before it (a table indexed from 1), or past its
+// end (a negative index); the entries that are region starts get an edge from the jump
+static int SR_flow_table_edges(unsigned int Entry, const output_data *jump, const ud_t *u, region_data **regions, uint_fast32_t count,
+                               uint_fast32_t source, Flow_edge **edges, uint_fast32_t *edge_count, uint_fast32_t *edge_capacity)
+{
+    fixup_data *fixup;
+    output_data *item;
+    uint_fast32_t tsec, start, ofs, index;
+
+    if (u->operand[0].type != UD_OP_MEM || u->operand[0].index == UD_NONE || u->operand[0].offset != 32 || u->operand[0].size != 32) return 1;
+
+    // the fixup of the operand's address
+    for (fixup = section_fixup_list_FindEntryEqualOrHigher(Entry, jump->ofs); fixup != NULL && fixup->sofs <= jump->ofs + jump->len; fixup = section_fixup_list_FindEntryHigher(Entry, fixup->sofs))
+    {
+        if (fixup->type == FT_NORMAL && fixup->tofs >= 0 && section[fixup->tsec].start + (uint_fast32_t) fixup->tofs == (uint_fast32_t) u->operand[0].lval.udword) break;
+    }
+    if (fixup == NULL || fixup->sofs > jump->ofs + jump->len) return 1;
+
+    tsec = fixup->tsec;
+    start = (uint_fast32_t) fixup->tofs;
+    item = section_output_list_FindEntryEqual(tsec, start);
+    if (item == NULL || item->type != OT_OFFSET)
+    {
+        item = section_output_list_FindEntryEqual(tsec, start + 4);
+        if (item != NULL && item->type == OT_OFFSET) start += 4;
+        else if (start >= 4 && (item = section_output_list_FindEntryEqual(tsec, start - 4)) != NULL && item->type == OT_OFFSET) start -= 4;
+        else return 1;
+    }
+
+    // back to the table's start (its label), on to the next label
+    while (!item->has_label && start >= 4)
+    {
+        output_data *prev = section_output_list_FindEntryEqual(tsec, start - 4);
+        if (prev == NULL || prev->type != OT_OFFSET) break;
+        item = prev;
+        start -= 4;
+    }
+
+    for (ofs = start; ; ofs += 4)
+    {
+        item = section_output_list_FindEntryEqual(tsec, ofs);
+        if (item == NULL || item->type != OT_OFFSET || (ofs != start && item->has_label)) break;
+
+        fixup = section_fixup_list_FindEntryEqual(tsec, ofs);
+        if (fixup == NULL || fixup->type != FT_NORMAL || fixup->tsec != Entry || fixup->tofs < 0) continue;
+        if (!SR_region_find(regions, count, (uint_fast32_t) fixup->tofs, &index)) continue;
+
+        if (!SR_flow_edges_add(edges, edge_count, edge_capacity, index, source)) return 0;
+    }
+
+    return 1;
+}
+
 static int SR_llasm_propagate_flags(unsigned int Entry)
 {
     region_data *region, **regions;
@@ -642,6 +697,8 @@ static int SR_llasm_propagate_flags(unsigned int Entry)
                 break;
             case UD_Ijmp:
                 falls = 0;
+                // a switch: the flags its cases read come from the instructions before the jump
+                if (!real_mode && !SR_flow_table_edges(Entry, output, &ud_obj, regions, count, i, &edges, &edge_count, &edge_capacity)) { ret = 3; goto done; }
                 // fallthrough
             case UD_Ijo: case UD_Ijno: case UD_Ijb: case UD_Ijz: case UD_Ijnz:
             case UD_Ijbe: case UD_Ijs: case UD_Ijns: case UD_Ijp: case UD_Ijnp:
