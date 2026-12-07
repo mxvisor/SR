@@ -8015,12 +8015,21 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         value = SR_disassemble_get_value(&(ud_obj.operand[0]), ZERO_EXTEND);
                     }
 
-                    if (ud_obj.mnemonic == UD_Iretf)
+                    if (ud_obj.opr_mode == 16)
                     {
-                        value += 4;
+                        // 66 C3, 66 C2, 66 CB, 66 CA: the offset (and cs) are words, the offset zero-extended to eip
+                        OUTPUT_STRING("load16z tmp1, esp, 1\n");
+                        value += (ud_obj.mnemonic == UD_Iretf) ? 4 : 2;
                     }
+                    else
+                    {
+                        if (ud_obj.mnemonic == UD_Iretf)
+                        {
+                            value += 4;
+                        }
 
-                    OUTPUT_STRING("POP tmp1\n");
+                        OUTPUT_STRING("POP tmp1\n");
+                    }
 
                     if (value != 0)
                     {
