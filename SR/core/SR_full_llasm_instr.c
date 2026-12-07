@@ -9604,6 +9604,31 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 SR_disassemble_change_flags(cOutput, 0, FL_ZERO, 0);
             }
             break;
+        case UD_Ilar:
+            {
+                /* ZF - modified */
+
+                // the access rights of a descriptor, as the DOS extender gives them: LAR is a macro of the runtime
+                if (ud_obj.operand[0].type == UD_OP_REG &&
+                    ud_obj.operand[1].type == UD_OP_REG &&
+                    ud_obj.operand[0].base >= UD_R_EAX && ud_obj.operand[0].base <= UD_R_EDI &&
+                    ud_obj.operand[1].base >= UD_R_AX && ud_obj.operand[1].base <= UD_R_DI)
+                {
+                    OUTPUT_PARAMSTRING("LAR %s, %s\n", X86REGSTR(ud_obj.operand[0].base), X862LLSTR(ud_obj.operand[1].base));
+
+                    if (flags_to_write & FL_ZERO)
+                    {
+                        SR_disassemble_change_flags(cOutput, 0, FL_ZERO, 0);
+                    }
+                }
+                else
+                {
+                    fprintf(stderr, "Error: unsupported operands - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+
+                    return 5;
+                }
+            }
+            break;
         case UD_Ilsl:
             {
                 /* ZF - modified */
