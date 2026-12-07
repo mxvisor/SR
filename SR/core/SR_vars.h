@@ -112,6 +112,7 @@ int SR_LoadFile(const char *fname);
 int SR_LoadFile_MZ(const char *fname);
 int SR_is_real_mode_file(const char *fname);
 uint_fast32_t SR_real_mode_cs(uint_fast32_t address);
+int SR_real_mode_one_code_segment(uint_fast32_t a, uint_fast32_t b);
 int SR_real_mode_add_segment(uint_fast32_t segment);
 int SR_real_mode_add_code_segment(uint_fast32_t segment);
 uint_fast32_t SR_seg_base(uint_fast32_t segment);

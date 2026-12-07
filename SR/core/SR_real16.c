@@ -60,12 +60,16 @@ uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel)
     {
         // an MZ: the segment is the highest code segment known at or below the
         // instruction; a target in its 64 KiB is taken as it is, and when the
-        // instruction is not in them, the segment is not known
+        // instruction is not in them, the segment is not known.  Nor does it wrap
+        // when a lower code segment has both (segments overlap: a far call may
+        // name a procedure's own segment, and a jump back leaves it)
         target = pc + rel;
         if (pc - 1 - base > 0xffff) return target;
         if (target >= base && target - base <= 0xffff) return target;
+        if (SR_real_mode_one_code_segment(pc - 1, target)) return target;
     }
-    return base + ((pc - base + rel) & 0xffff);
+    target = base + ((pc - base + rel) & 0xffff);
+    return target;
 }
 
 static uint_fast32_t real16_jump_target(void)

@@ -117,6 +117,23 @@ uint_fast32_t SR_real_mode_cs(uint_fast32_t address)
     return real_mode_load_segment;
 }
 
+/* whether one code segment has both addresses in its 64 KiB: the segments of
+ * a program overlap (a far call may name the segment of a single procedure in
+ * the middle of a bigger one), and a near jump may stay in a lower segment that
+ * holds the instruction too */
+int SR_real_mode_one_code_segment(uint_fast32_t a, uint_fast32_t b)
+{
+    unsigned int index;
+    uint_fast32_t base;
+
+    for (index = 0; index <= num_segments; index++)
+    {
+        base = SR_seg_base((index < num_segments) ? segments[index] : real_mode_load_segment);
+        if (a >= base && a - base <= 0xffff && b >= base && b - base <= 0xffff) return 1;
+    }
+    return 0;
+}
+
 // a real-mode MZ: the MZ signature, and nothing after the image that the LE
 // loader would follow (another MZ or a BW header) or a new-format header (LE,
 // LX, NE, PE at e_lfanew)
