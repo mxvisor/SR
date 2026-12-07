@@ -5146,38 +5146,98 @@
         </def>
         <def>
             <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 19</opc>
+            <opc>0f 18 /mod=!11 /reg=4</opc>
             <opr>M</opr>
         </def>
         <def>
             <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 1a</opc>
+            <opc>0f 18 /mod=!11 /reg=5</opc>
             <opr>M</opr>
         </def>
         <def>
             <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 1b</opc>
+            <opc>0f 18 /mod=!11 /reg=6</opc>
             <opr>M</opr>
         </def>
         <def>
             <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 1c</opc>
+            <opc>0f 18 /mod=!11 /reg=7</opc>
             <opr>M</opr>
         </def>
         <def>
-            <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 1d</opc>
-            <opr>M</opr>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 18 /mod=11</opc>
+            <opr>Ev</opr>
         </def>
         <def>
             <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 1e</opc>
+            <opc>0f 19 /mod=!11</opc>
             <opr>M</opr>
         </def>
         <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 19 /mod=11</opc>
+            <opr>Ev</opr>
+        </def>
+        <def>
             <pfx>aso rexr rexx rexb</pfx>
-            <opc>0f 1f</opc>
+            <opc>0f 1a /mod=!11</opc>
             <opr>M</opr>
+        </def>
+        <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 1a /mod=11</opc>
+            <opr>Ev</opr>
+        </def>
+        <def>
+            <pfx>aso rexr rexx rexb</pfx>
+            <opc>0f 1b /mod=!11</opc>
+            <opr>M</opr>
+        </def>
+        <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 1b /mod=11</opc>
+            <opr>Ev</opr>
+        </def>
+        <def>
+            <pfx>aso rexr rexx rexb</pfx>
+            <opc>0f 1c /mod=!11</opc>
+            <opr>M</opr>
+        </def>
+        <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 1c /mod=11</opc>
+            <opr>Ev</opr>
+        </def>
+        <def>
+            <pfx>aso rexr rexx rexb</pfx>
+            <opc>0f 1d /mod=!11</opc>
+            <opr>M</opr>
+        </def>
+        <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 1d /mod=11</opc>
+            <opr>Ev</opr>
+        </def>
+        <def>
+            <pfx>aso rexr rexx rexb</pfx>
+            <opc>0f 1e /mod=!11</opc>
+            <opr>M</opr>
+        </def>
+        <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 1e /mod=11</opc>
+            <opr>Ev</opr>
+        </def>
+        <def>
+            <pfx>aso rexr rexx rexb</pfx>
+            <opc>0f 1f /mod=!11</opc>
+            <opr>M</opr>
+        </def>
+        <def>
+            <pfx>aso oso rexw rexr rexx rexb</pfx>
+            <opc>0f 1f /mod=11</opc>
+            <opr>Ev</opr>
         </def>
     </instruction>
 
@@ -6016,7 +6076,7 @@
         <mnemonic>prefetchnta</mnemonic>
         <def>
             <pfx>aso rexw rexr rexx rexb</pfx>
-            <opc>0f 18 /reg=0</opc>
+            <opc>0f 18 /mod=!11 /reg=0</opc>
             <opr>M</opr>
         </def>
     </instruction>
@@ -6025,7 +6085,7 @@
         <mnemonic>prefetcht0</mnemonic>
         <def>
             <pfx>aso rexw rexr rexx rexb</pfx>
-            <opc>0f 18 /reg=1</opc>
+            <opc>0f 18 /mod=!11 /reg=1</opc>
             <opr>M</opr>
         </def>
     </instruction>
@@ -6034,7 +6094,7 @@
         <mnemonic>prefetcht1</mnemonic>
         <def>
             <pfx>aso rexw rexr rexx rexb</pfx>
-            <opc>0f 18 /reg=2</opc>
+            <opc>0f 18 /mod=!11 /reg=2</opc>
             <opr>M</opr>
         </def>
     </instruction>
@@ -6043,7 +6103,7 @@
         <mnemonic>prefetcht2</mnemonic>
         <def>
             <pfx>aso rexw rexr rexx rexb</pfx>
-            <opc>0f 18 /reg=3</opc>
+            <opc>0f 18 /mod=!11 /reg=3</opc>
             <opr>M</opr>
         </def>
     </instruction>

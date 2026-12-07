@@ -708,6 +708,10 @@ decode_operand(struct ud           *u,
       break;
     case OP_S:
       decode_modrm_reg(u, operand, REGCLASS_SEG, size);
+      /* mov cs, r/m16 (8E /1) is an invalid opcode */
+      if (u->primary_opcode == 0x8e && operand->base == UD_R_CS) {
+        UDERR(u, "mov to cs is invalid\n");
+      }
       break;
     case OP_O:
       decode_moffset(u, size, operand);
@@ -760,10 +764,10 @@ decode_operand(struct ud           *u,
       operand->type = UD_OP_JIMM;
       break ;
     case OP_R :
-      if (MODRM_MOD(modrm(u)) != 3) {
-        UDERR(u, "expected modrm.mod == 3\n");
-      }
-      decode_modrm_rm(u, operand, REGCLASS_GPR, size);
+      /* mov to/from cr/dr (the only users): the processor takes modrm.rm as a
+         register whatever modrm.mod is, with no displacement */
+      decode_reg(u, operand, REGCLASS_GPR,
+                 (REX_B(u->pfx_rex) << 3) | MODRM_RM(modrm(u)), size);
       break;
     case OP_C:
       decode_modrm_reg(u, operand, REGCLASS_CR, size);
