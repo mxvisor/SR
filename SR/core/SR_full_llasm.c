@@ -29,6 +29,15 @@
 #include "SR_vars.h"
 #include "udis86_dep.h"
 
+/* 16-bit code that overlaps (often data that a wrong flow took for code): the
+ * rest of the region has no llasm code */
+static void SR_llasm_region_cut(unsigned int Entry, const region_data *region, uint_fast32_t cur_ofs)
+{
+    if (SR_llasm_dry_run) return;
+
+    fprintf(stderr, "Warning: the region 0x%x-0x%x ends at 0x%x (overlapping code)\n", (unsigned int)(section[Entry].start + region->begin_ofs), (unsigned int)(section[Entry].start + region->end_ofs), (unsigned int)(section[Entry].start + cur_ofs));
+}
+
 int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
 {
     output_data *output;
@@ -39,6 +48,10 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
     bound_data *iflags;
     int *ua_ebp_area_value, *ua_esp_area_value;
     Word_t ua_ebp_area_index, ua_esp_area_index;
+
+    // the CS this region is entered with (a far target's segment, propagated to
+    // the near targets): the near jumps of 16-bit code resolve relative to it
+    if (real_mode) SR_real16_set_region_cs(Entry, region->begin_ofs);
 
     // the target of a computed jump by an address of the original program is a procedure
     if (SR_is_guest_address_target((uint32_t)(section[Entry].start + region->begin_ofs)))
@@ -108,12 +121,32 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
 
         if (cur_ofs < region->begin_ofs)
         {
-            fprintf(stderr, "Error: output out of bounds - %i - %i (0x%x)\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs));
+            if (!real_mode)
+            {
+                fprintf(stderr, "Error: output out of bounds - %i - %i (0x%x)\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs));
 
-            return 2;
+                return 2;
+            }
+
+            /* an output before the region (an overlapping entry): end it here */
+            SR_llasm_region_cut(Entry, region, cur_ofs);
+            break;
         }
 
         if (output->type == OT_NONE) break;
+
+        if (output->str == NULL)
+        {
+            if (!real_mode)
+            {
+                fprintf(stderr, "Error: output without text - %i - %i (0x%x)\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs));
+
+                return 3;
+            }
+
+            SR_llasm_region_cut(Entry, region, cur_ofs);
+            break;
+        }
 
         if (output->str[0] == ';' && strchr(output->str, '\n') == NULL)
         {
@@ -274,9 +307,16 @@ int SR_disassemble_region_llasm(unsigned int Entry, region_data *region)
 
             if ((last_instruction) && (cur_ofs != region->end_ofs))
             {
-                fprintf(stderr, "Error: instruction ends in the middle of region - %i - %i (0x%x) - %s\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs), output->str);
+                if (!real_mode)
+                {
+                    fprintf(stderr, "Error: instruction ends in the middle of region - %i - %i (0x%x) - %s\n", Entry, (unsigned int)cur_ofs, (unsigned int)(section[Entry].start + cur_ofs), output->str);
 
-                return 5;
+                    return 5;
+                }
+
+                /* the instruction ends before the region (an overlapping entry) */
+                SR_llasm_region_cut(Entry, region, cur_ofs);
+                break;
             }
 
             last_instruction = 0;

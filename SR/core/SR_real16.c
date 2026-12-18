@@ -38,9 +38,24 @@
 #include "SR_defs.h"
 #include "SR_vars.h"
 
+/* the CS the region being disassembled (or translated) is entered with: a
+ * CS-qualified hint from section_cs_list (a far target's segment, propagated
+ * to the near targets of the region), else the SR_real_mode_cs heuristic;
+ * 0 until the first region sets it */
+static uint_fast32_t real16_region_cs;
+
+void SR_real16_set_region_cs(unsigned int Entry, uint_fast32_t offset)
+{
+    real16_region_cs = section_cs_list_Get(Entry, offset);
+    if (!real16_region_cs) real16_region_cs = SR_real_mode_cs(section[Entry].start + offset);
+}
+
 /* the target of a near jump from pc (the address of the next instruction) by
- * rel: in real mode pc + rel (no code segment of a real-mode program is near
- * 64 KiB); an NE segment has its 64 KiB of its own, and the offset wraps in it */
+ * rel.  A code segment holds offset 0 at its own base, and the offset wraps in
+ * its 64 KiB: a program that keeps its code in more than one segment (the far
+ * calls name the segment, real16_region_cs) reaches an offset that a flat
+ * pc + rel would put in a different image offset.  An NE segment is the same,
+ * its 64 KiB from the loader. */
 // the displacement of a relative jump or call: rel8, rel16, or rel32 (the operand size prefix)
 int32_t SR_real16_rel(const ud_operand_t *op)
 {
@@ -49,12 +64,15 @@ int32_t SR_real16_rel(const ud_operand_t *op)
     return op->lval.sword;
 }
 
-// a near target: IP wraps in the 64 KiB of CS (a rel16 of 9000h from offset 100h
-// is the signed -7000h, and goes to offset 9100h)
 uint_fast32_t SR_real16_near_target(uint_fast32_t pc, int32_t rel)
 {
     uint_fast32_t base, target;
 
+    if (!ne_mode && real16_region_cs)
+    {
+        base = SR_seg_base(real16_region_cs);
+        return base + ((pc - base + rel) & 0xffff);
+    }
     base = SR_seg_base(SR_real_mode_cs(pc - 1));
     if (!ne_mode)
     {
@@ -210,8 +228,38 @@ int SR_real16_smc_written(uint_fast32_t linear, unsigned int length)
 
 static void real16_add(unsigned int Entry, uint_fast32_t from, uint_fast32_t address)
 {
+    if (address >= section[Entry].start && address <= section[Entry].start + section[Entry].size)
+    {
+        uint_fast32_t off = address - section[Entry].start;
+        output_data *low;
+
+        /* a target in the middle of an already decoded instruction (overlapping
+         * code the linear disassembler cannot represent): not a separate entry */
+        if (section_output_list_FindEntryEqual(Entry, off) == NULL)
+        {
+            low = section_output_list_FindEntryEqualOrLower(Entry, off);
+            if (low != NULL && low->type == OT_INSTRUCTION && low->ofs < off &&
+                off <= low->ofs + low->len)
+                return;
+        }
+
+        if (real16_region_cs && !section_cs_list_Get(Entry, off))
+            section_cs_list_Set(Entry, off, real16_region_cs);
+    }
     if (getenv("SR_REAL16_TRACE") != NULL) fprintf(stderr, "real16: 0x%x -> 0x%x\n", (unsigned int)from, (unsigned int)address);
     SR_disassemble_add_address(Entry, address);
+}
+
+/* a far target: the CS it is entered with is the target's segment, not the
+ * current region's (a CS-qualified hint for the region at the target) */
+static void real16_add_cs(unsigned int Entry, uint_fast32_t from, uint_fast32_t address, uint_fast32_t cs)
+{
+    if (cs && address >= section[Entry].start &&
+        address <= section[Entry].start + section[Entry].size)
+    {
+        section_cs_list_Set(Entry, address - section[Entry].start, cs);
+    }
+    real16_add(Entry, from, address);
 }
 
 static void real16_bound(unsigned int Entry, uint_fast32_t offset, int begin, int end)
@@ -271,7 +319,7 @@ static void real16_switch_table(unsigned int Entry, uint_fast32_t offset)
     if (!bounded) count = 256;
     if (count > 256) return;
 
-    cs = SR_real_mode_cs(section[Entry].start + offset);
+    cs = real16_region_cs;
     table = SR_seg_base(cs) + (uint_fast32_t) base;
     lowest = 0xffffffffu;
     for (index = 0; index < count; index++)
@@ -325,7 +373,7 @@ static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
     // an NE: also [bx/bp/si/di + disp] (a record of Pascal's, as a text
     // file's functions)
     if (op->index != UD_NONE || (op->base != UD_NONE && !ne_mode) || (op->base == UD_NONE && op->offset != 16)) return;
-    cs = SR_real_mode_cs(section[Entry].start + offset);
+    cs = real16_region_cs;
 
     for (back = 0; back < 4; back++)
     {
@@ -379,7 +427,7 @@ static void real16_cs_pointer(unsigned int Entry, uint_fast32_t offset)
  * instructions before.  CS:DX becomes an entry. */
 static void real16_dpmi_vector(unsigned int Entry, uint_fast32_t offset)
 {
-    uint_fast32_t at = offset, cs = SR_real_mode_cs(section[Entry].start + offset);
+    uint_fast32_t at = offset, cs = real16_region_cs;
     long dx = -1;
     int cx_cs = 0, back;
 
@@ -404,7 +452,7 @@ static void real16_dpmi_vector(unsigned int Entry, uint_fast32_t offset)
 
 static void real16_set_vector(unsigned int Entry, uint_fast32_t offset)
 {
-    uint_fast32_t at = offset, cs = SR_real_mode_cs(section[Entry].start + offset);
+    uint_fast32_t at = offset, cs = real16_region_cs;
     long dx = -1, ds = -1;
     int ah25 = 0, back, ds_from = 0;   /* 1: mov ds, ax; 2: pop ds */
     enum ud_type ds_reg = UD_NONE;
@@ -596,6 +644,10 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
     char cLabel[32];
     char cResult[256];
 
+    /* the CS this region is entered with: a hint recorded for the entry (a far
+     * target's segment), else the heuristic (the nearest segment base) */
+    SR_real16_set_region_cs(Entry, offset);
+
     SR_ud_set_input(&ud_obj, &(section[Entry].adr[offset]), section[Entry].size - offset, section[Entry].start + offset);
 
     finished = 0;
@@ -626,8 +678,9 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
 
         if (output == NULL)
         {
-            fprintf(stderr, "Error: output not found - %i - 0x%x\n", Entry, (unsigned int)(section[Entry].start + offset));
-            return 1;
+            /* a gap (the next byte was decoded as part of another entry's
+             * instruction, or is data): the procedure ends here */
+            break;
         }
 
         // an entry is a procedure the run time finds by its address (x86_dispatch16)
@@ -660,7 +713,10 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
                         real16_bound(Entry, offset + decoded_length, 1, 0);
                         break;
                     }
-                    real16_add(Entry, section[Entry].start + offset, address);
+                    if (ud_obj.operand[0].type == UD_OP_PTR)
+                        real16_add_cs(Entry, section[Entry].start + offset, address, ud_obj.operand[0].lval.ptr.seg);
+                    else
+                        real16_add(Entry, section[Entry].start + offset, address);
                     SR_get_label(cLabel, address);
                     sprintf(cResult, "call %s%s", (ud_obj.operand[0].type == UD_OP_PTR) ? "far " : "", cLabel);
                 }
@@ -703,7 +759,10 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
                         finished = 1;
                         break;
                     }
-                    real16_add(Entry, section[Entry].start + offset, address);
+                    if (ud_obj.operand[0].type == UD_OP_PTR)
+                        real16_add_cs(Entry, section[Entry].start + offset, address, ud_obj.operand[0].lval.ptr.seg);
+                    else
+                        real16_add(Entry, section[Entry].start + offset, address);
                     SR_get_label(cLabel, address);
                     sprintf(cResult, "jmp %s%s", (ud_obj.operand[0].type == UD_OP_PTR) ? "far " : "", cLabel);
                 }
@@ -724,8 +783,10 @@ int SR_disassemble_offset_real16(unsigned int Entry, uint_fast32_t offset)
                 break;
 
             case UD_Iinvalid:
-                fprintf(stderr, "Error: invalid instruction - %i - 0x%x (flow from 0x%x)\n", Entry, (unsigned int)(section[Entry].start + offset), (unsigned int)(section[Entry].start + first_offset));
-                return 3;
+                /* not code (data reached by a bad flow): the procedure ends */
+                section_output_list_Delete(Entry, offset);
+                finished = 1;
+                break;
 
             case UD_Imov:
                 real16_cs_pointer(Entry, offset);

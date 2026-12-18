@@ -382,6 +382,7 @@ static void deinitialize_values(void)
 		section_fixup_list_Free(Entry);
 		section_output_list_Free(Entry);
 		section_entry_list_Free(Entry);
+		section_cs_list_Free(Entry);
 		section_code_list_Free(Entry);
 		section_label_list_Free(Entry);
 		section_noret_list_Free(Entry);

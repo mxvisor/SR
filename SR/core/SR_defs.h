@@ -134,6 +134,7 @@ typedef struct _region_data_ {
     uint_fast32_t end_ofs;      // region end offset
     uint_fast32_t flags_to_write;   // flags needed after the region end (by the regions that follow it)
     uint_fast32_t flags_accept;     // flags the region reads before writing them (set by its predecessors)
+    uint_fast32_t cs;               // real-mode: the CS the region is entered with (0 = the heuristic)
 } region_data;
 
 typedef struct _smc_data_ {
@@ -177,6 +178,7 @@ typedef struct _section_data_ {
     Pvoid_t ua_ebp_list;        // list of unaligned ebp areas
     Pvoid_t ua_esp_list;        // list of unaligned esp areas
     Pvoid_t export_list;        // list of exports for section
+    Pvoid_t cs_list;            // real-mode: the CS an entry is entered with (offset -> cs)
     section_type type;          // section type: 0 - code, 1 - data, 2 - stack, 3 - uninitialized data
     char name[12];              // section name
 } section_data;

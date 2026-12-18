@@ -1786,10 +1786,10 @@ static int SR_llasm_helper_and_32(enum ud_mnemonic_code mnemonic, enum ll_regs d
         SR_disassemble_set_flags_AZSP(pOutput, result_reg, LR_TMP4, 32, 0, mnemonic, Tflags_to_write & ~FL_ADJUST);
     }
 
-    if (operation_skipped && !retval && !(Tflags_to_write & ~FL_ADJUST))
+    if (operation_skipped && !retval && !(Tflags_to_write & (FL_CARRY | FL_PARITY | FL_ZERO | FL_SIGN | FL_OVERFLOW)))
     {
-        /* the operation leaves the result register unchanged and no flag is
-           wanted, so nothing was written -- leave a comment instead, so the
+        /* the operation leaves the result register unchanged and no flag it
+           writes is wanted, so nothing was written -- leave a comment instead, so the
            instruction still has llasm text for the caller to pick up */
         OUTPUT_PARAMSTRING("; %s %s, %s, %s\n", instr, LLREGSTR(dst), LLREGSTR(src1), LLREGSTR(src2));
     }

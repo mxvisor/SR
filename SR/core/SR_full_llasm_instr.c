@@ -2030,6 +2030,11 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                         OUTPUT_PARAMSTRING("mov tmp1, 0x%x\n", base);
                         OUTPUT_STRING("DIV_16 tmp1\n");
                     }
+                    else
+                    {
+                        /* aam 0: undefined (a division by zero on the CPU) */
+                        OUTPUT_STRING("; aam 0\n");
+                    }
 
                     if (ud_obj.mnemonic == UD_Iaad || base != 0)
                     {
@@ -10889,9 +10894,19 @@ real16_done:
 
     if (cOutput[0] == 0)
     {
-            fprintf(stderr, "Error: llasm instruction error - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
+            if (!real_mode)
+            {
+                fprintf(stderr, "Error: llasm instruction error - %i - %i - %s\n", Entry, (unsigned int)cur_ofs, output->str);
 
-            return 7;
+                return 7;
+            }
+
+            /* 16-bit code: often data that a wrong flow took for code, so SR goes on */
+            if (!SR_llasm_dry_run)
+            {
+                fprintf(stderr, "Warning: untranslated instruction - 0x%x - %s\n", (unsigned int)(section[Entry].start + cur_ofs), output->str);
+            }
+            OUTPUT_STRING("; untranslated\n");
     }
 
     if (!SR_llasm_dry_run)

@@ -136,6 +136,31 @@ static INLINE void section_entry_list_Free(unsigned int SecNum)
 }
 
 
+/* cs_list: real-mode, the CS an entry is entered with (offset -> cs) */
+static INLINE void section_cs_list_Set(unsigned int SecNum, Word_t Index, Word_t Value)
+{
+    Word_t *ValuePtr;
+
+    JLL(ValuePtr, section[SecNum].cs_list, Index);
+    if (ValuePtr != NULL) *ValuePtr = Value;
+}
+
+static INLINE Word_t section_cs_list_Get(unsigned int SecNum, Word_t Index)
+{
+    Word_t *ValuePtr;
+
+    JLL(ValuePtr, section[SecNum].cs_list, Index);
+    return (ValuePtr != NULL) ? *ValuePtr : 0;
+}
+
+static INLINE void section_cs_list_Free(unsigned int SecNum)
+{
+    Word_t Rc_word;
+
+    JLFA(Rc_word, section[SecNum].cs_list);
+}
+
+
 /* _chk_list */
 static INLINE void section_chk_list_Insert(unsigned int SecNum, Word_t Index)
 {

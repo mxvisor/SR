@@ -385,8 +385,9 @@ int SR_real_mode_looks_like_code(uint_fast32_t ofs, uint_fast32_t segment)
  * near pointer, a pointer the code makes): in a code segment, before the end
  * of the last instruction decoded in it, a prologue of Borland's compiler,
  * push bp / mov bp, sp (55 8B EC or 55 89 E5) or enter n, 0 (C8 n n 00), not
- * inside an instruction, that looks like a procedure.  Returns the number of
- * entries added. */
+ * inside an instruction, that looks like a procedure, and not one of
+ * fixup_do_not_interpret_as_code.sci (data that only looks like it).  Returns
+ * the number of entries added. */
 int SR_real_mode_prologue_entries(void)
 {
     unsigned int index, added = 0;
@@ -412,6 +413,7 @@ int SR_real_mode_prologue_entries(void)
 
             if (!((code[0] == 0x55 && ((code[1] == 0x8b && code[2] == 0xec) || (code[1] == 0x89 && code[2] == 0xe5))) ||
                   (code[0] == 0xc8 && code[3] == 0x00))) continue;
+            if (section_nocode_list_CanFindEntryEqual(0, ofs)) continue;
             output = section_output_list_FindEntryEqual(0, ofs);
             if (output == NULL || output->type == OT_INSTRUCTION) continue;
             output = section_output_list_FindEntryEqualOrLower(0, ofs);

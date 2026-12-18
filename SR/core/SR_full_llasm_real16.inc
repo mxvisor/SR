@@ -277,6 +277,11 @@ static int r16_read(char *r16_out, const char *dst, const ud_operand_t *op)
         {
             R16_OUT("and %s, %s, 0xffff\n", dst, X862LLSTR(op->base));
         }
+        else if (op->base >= UD_R_EAX && op->base <= UD_R_EDI)
+        {
+            /* a 32-bit register (the operand-size prefix): its full value */
+            R16_OUT("mov %s, %s\n", dst, X862LLSTR(op->base));
+        }
         else if (op->base == UD_R_CS || op->base == UD_R_DS || op->base == UD_R_ES || op->base == UD_R_SS || op->base == UD_R_FS || op->base == UD_R_GS)
         {
             if (ne_mode)
@@ -1143,6 +1148,22 @@ static int SR_llasm_real16(unsigned int Entry, uint_fast32_t cur_ofs, unsigned i
         case UD_Ishl: case UD_Ishr: case UD_Isar:
         case UD_Ishld: case UD_Ishrd:
             return r16_shift(r16_out, flags_needed);
+
+        case UD_Isalc:
+            /* AL = CF ? 0xff : 0x00 (salc, opcode D6); CF is bit 0 of eflags */
+            R16_OUT("and tmp1, eflags, CF\n");
+            R16_OUT("sub tmp1, 0, tmp1\n");
+            R16_OUT("ins8ll eax, eax, tmp1\n");
+            return 1;
+
+        case UD_Ibound:
+            /* the bounds check (INT 5) is not made; it has no other effect */
+            if (!SR_llasm_dry_run)
+            {
+                fprintf(stderr, "Warning: the bounds check of bound is left out - 0x%x\n", (unsigned int)(section[Entry].start + cur_ofs));
+            }
+            R16_OUT("; bound: not checked\n");
+            return 1;
 
         default:
             return 0;

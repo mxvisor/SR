@@ -376,6 +376,141 @@ static int SR_llasm_scan_procs(const char *str, int proc_open, int *code, int *s
     return proc_open;
 }
 
+// 16-bit code that no region translated (its region was cut short: overlapping
+// code): the text is still the x86 instruction (a translated one starts with
+// its comment, a replacement is llasm)
+static int SR_real16_untranslated(uint_fast32_t Entry, const output_data *item)
+{
+    if (!real_mode || item->type != OT_INSTRUCTION) return 0;
+    if (item->str == NULL) return 1;
+    if (item->str[0] == ';' || strchr(item->str, '\n') != NULL) return 0;
+    return section_replace_list_FindEntryEqual(Entry, item->ofs) == NULL;
+}
+
+// the runtime finds the code at the address: a procedure, or its interpreter runs the original bytes
+static void SR_write_real16_dispatch(FILE *fout, uint_fast32_t address)
+{
+    fprintf(fout, "mov tmp1, 0x%x\ncall x86_dispatch16 $, tmp1\ntcall tmp0\n", (unsigned int)address);
+}
+
+// a real-mode input: the addresses of the procedures written (REAL16_PROCS) and
+// of the labels the code jumps to (REAL16_JUMPS)
+enum { REAL16_PROCS, REAL16_JUMPS, REAL16_LISTS };
+
+static struct {
+    uint_fast32_t *address;
+    size_t count, size;
+} real16_labels[REAL16_LISTS];
+static int real16_labels_failed;
+
+static void SR_real16_add_label(int list, uint_fast32_t address)
+{
+    if (!real_mode) return;
+
+    if (real16_labels[list].count == real16_labels[list].size)
+    {
+        size_t size = real16_labels[list].size * 2 + 1024;
+        uint_fast32_t *grown = (uint_fast32_t *) realloc(real16_labels[list].address, size * sizeof(uint_fast32_t));
+
+        if (grown == NULL)
+        {
+            real16_labels_failed = 1;
+            return;
+        }
+        real16_labels[list].address = grown;
+        real16_labels[list].size = size;
+    }
+    real16_labels[list].address[real16_labels[list].count++] = address;
+}
+
+// the procedures that the code opens itself (a replacement), and its jumps
+static void SR_real16_collect_labels(output_data *item, void *data)
+{
+    const char *line, *end, *label, *word;
+    char *after;
+    uint_fast32_t address;
+    int len, list;
+
+    (void) data;
+
+    if (item->type != OT_INSTRUCTION || item->str == NULL) return;
+
+    for (line = item->str; *line != 0; line = (*end != 0) ? end + 1 : end)
+    {
+        end = line + strcspn(line, "\n");
+        len = SR_llasm_line_word(line, &word);
+        if (len == 4 && strncmp(word, "proc", 4) == 0) list = REAL16_PROCS;
+        else if ((len == 5 && strncmp(word, "tcall", 5) == 0) ||
+                 (len == 7 && strncmp(word, "ctcallz", 7) == 0) ||
+                 (len == 8 && strncmp(word, "ctcallnz", 8) == 0)) list = REAL16_JUMPS;
+        else continue;
+
+        label = strstr(word, "loc_");
+        if (label == NULL || label >= end) continue;
+
+        address = strtoul(label + 4, &after, 16);
+        if (after == label + 4 || *after == '_') continue;
+        SR_real16_add_label(list, address);
+    }
+}
+
+static int SR_compare_address(const void *a, const void *b)
+{
+    const uint_fast32_t x = *(const uint_fast32_t *) a, y = *(const uint_fast32_t *) b;
+
+    return (x > y) - (x < y);
+}
+
+// a jump to an address that has no procedure (the middle of an instruction, or
+// outside of the image): a procedure that leaves it to the runtime. After the code is written
+static int SR_write_real16_missing(FILE *fout)
+{
+    uint_fast32_t address;
+    unsigned int Entry;
+    size_t index;
+    int list;
+    char cLabel[32];
+
+    for (Entry = 0; Entry < num_sections; Entry++)
+    {
+        if (section[Entry].type == ST_CODE) section_output_list_ForEach(Entry, &SR_real16_collect_labels, NULL);
+    }
+
+    if (real16_labels_failed)
+    {
+        fprintf(stderr, "Error: not enough memory - labels of the real-mode code\n");
+    }
+    else
+    {
+        for (list = 0; list < REAL16_LISTS; list++)
+        {
+            if (real16_labels[list].count != 0) qsort(real16_labels[list].address, real16_labels[list].count, sizeof(uint_fast32_t), &SR_compare_address);
+        }
+
+        for (index = 0; index < real16_labels[REAL16_JUMPS].count; index++)
+        {
+            address = real16_labels[REAL16_JUMPS].address[index];
+            if (index != 0 && address == real16_labels[REAL16_JUMPS].address[index - 1]) continue;
+            if (real16_labels[REAL16_PROCS].count != 0 &&
+                bsearch(&address, real16_labels[REAL16_PROCS].address, real16_labels[REAL16_PROCS].count, sizeof(uint_fast32_t), &SR_compare_address) != NULL) continue;
+
+            SR_get_label(cLabel, address);
+            fprintf(stderr, "Warning: no code for %s, which the program jumps to: left to the runtime\n", cLabel);
+            fprintf(fout, "\nproc %s\n", cLabel);
+            SR_write_real16_dispatch(fout, address);
+            fprintf(fout, "endp\n");
+        }
+    }
+
+    for (list = 0; list < REAL16_LISTS; list++)
+    {
+        free(real16_labels[list].address);
+    }
+    memset(real16_labels, 0, sizeof(real16_labels));
+
+    return real16_labels_failed;
+}
+
 static void SR_write_llasm_output_line(output_data *item, void *data)
 {
     char cbuf[16];
@@ -384,7 +519,33 @@ static void SR_write_llasm_output_line(output_data *item, void *data)
 
 #define DATA ((Entry_FILE *) data)
 
-    if (item->type == OT_INSTRUCTION)
+    if (item->type == OT_INSTRUCTION && SR_real16_untranslated(DATA->Entry, item))
+    {
+        uint_fast32_t address = section[DATA->Entry].start + item->ofs;
+
+        fprintf(stderr, "Warning: untranslated instruction - 0x%x - %s\n", (unsigned int)address, (item->str != NULL) ? item->str : "?");
+
+        SR_get_label(cbuf, address);
+        if (item->has_label != 0)
+        {
+            if (DATA->proc_open)
+            {
+                if (!DATA->proc_tcall) fprintf(DATA->fout, "tcall %s\n", cbuf);
+                fprintf(DATA->fout, "endp\n\n");
+            }
+            fprintf(DATA->fout, "proc %s\n", cbuf);
+            SR_real16_add_label(REAL16_PROCS, address);
+        }
+        fprintf(DATA->fout, "; %s\n", (item->str != NULL) ? item->str : "?");
+        if (item->has_label != 0 || (DATA->proc_open && !DATA->proc_tcall))
+        {
+            SR_write_real16_dispatch(DATA->fout, address);
+            fprintf(DATA->fout, "endp\n\n");
+            DATA->proc_open = 0;
+            DATA->proc_tcall = 0;
+        }
+    }
+    else if (item->type == OT_INSTRUCTION)
     {
         SR_llasm_scan_procs(item->str, 0, &code, &starts_proc);
 
@@ -397,6 +558,7 @@ static void SR_write_llasm_output_line(output_data *item, void *data)
             export_data *export;
 
             SR_get_label(cbuf, section[DATA->Entry].start + item->ofs);
+            SR_real16_add_label(REAL16_PROCS, section[DATA->Entry].start + item->ofs);
 
             // the translator closes a proc only before the labels it knows about:
             // a label made by a fixup during translation, or one after a replaced
@@ -457,6 +619,7 @@ static void SR_write_real16_target(output_data *item, void *data)
     char cLabel[32];
 
     if (!item->has_label || item->type != OT_INSTRUCTION) return;
+    if (SR_real16_untranslated(EF->Entry, item)) return;
 
     address = section[EF->Entry].start + item->ofs;
     SR_get_label(cLabel, address);
@@ -727,6 +890,8 @@ int SR_write_output(const char *fname)
             EF.fout = fmain;
         }
     }
+
+    if (real_mode && SR_write_real16_missing(EF.fout)) return -4;
 
     fclose(EF.fout);
 
