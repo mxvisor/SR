@@ -163,6 +163,20 @@ static void SR_label_replacement_data(replace_data *item, void *data)
     }
 }
 
+/* the table of a PC-get call has no label if something else reaches it as code */
+static void SR_check_replacement_table(replace_data *item, void *data)
+{
+    Entry_region *ER = (Entry_region *) data;
+    output_data *output;
+
+    if (item->table_ofs == 0) return;
+    output = section_output_list_FindEntryEqual(ER->Entry, item->table_ofs);
+    if (output != NULL && output->type != OT_INSTRUCTION) return;
+
+    fprintf(stderr, "Error: the table of a PC-get call is translated as code - %i - 0x%x\n", ER->Entry, (unsigned int)item->ofs);
+    ER->isregion = 1;
+}
+
 static void SR_disassemble_replace_instructions(replace_data *item, void *data)
 {
     output_data *output;
@@ -1542,6 +1556,11 @@ int SR_full_disassembly(void)
     for (index = 0; index < num_sections; index++)
     {
         section_replace_list_ForEach(index, &SR_label_replacement_data, NULL);
+
+        ER.Entry = index;
+        ER.isregion = 0;
+        section_replace_list_ForEach(index, &SR_check_replacement_table, (void *) &ER);
+        if (ER.isregion) return 3;
     }
 
     // create regions from bounds

@@ -198,6 +198,7 @@ replace_data *section_replace_list_Insert(unsigned int SecNum, Word_t Index, con
     replace->ofs = (uint_fast32_t)Index;
     replace->length = instr_len;
     replace->empty = instr_empty;
+    replace->table_ofs = 0;
     strcpy(replace->instr, instr);
 
     JLI(replace_value, section[SecNum].replace_list, Index);

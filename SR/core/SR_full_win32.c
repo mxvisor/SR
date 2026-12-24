@@ -268,6 +268,41 @@ static int SR_disassemble_change_cjump_iflags(unsigned int Entry, uint_fast32_t 
     return 1;
 }
 
+/* Watcom's way to the address of a table in its code: `call X`, where X is `call T`, the table,
+ * and T is `pop reg; ret [N]`. The call loads reg with the address of the table and releases N
+ * bytes. Returns the length of its replacement (0: another call), written to dst; *data_ofs is
+ * the offset of the table */
+static int SR_disassemble_pc_get(unsigned int Entry, uint32_t address, char *dst, uint_fast32_t *data_ofs)
+{
+    static const char *const regs[8] = { "eax", "ecx", "edx", "ebx", NULL, "ebp", "esi", "edi" };
+    const uint8_t *code;
+    char cLabel[32];
+    uint_fast32_t size, wrapper, thunk;
+    unsigned int reg, release;
+
+    code = section[Entry].adr;
+    size = section[Entry].size;
+    if (address < section[Entry].start) return 0;
+    wrapper = address - section[Entry].start;
+    if (wrapper >= size || size - wrapper < 5 || code[wrapper] != 0xe8) return 0;
+
+    // the table is between the inner call and its target
+    thunk = wrapper + 5 + (code[wrapper + 1] | (code[wrapper + 2] << 8) | (code[wrapper + 3] << 16) | ((uint32_t) code[wrapper + 4] << 24));
+    if (thunk <= wrapper + 5 || thunk >= size || size - thunk < 2) return 0;
+
+    if (code[thunk] < 0x58 || code[thunk] > 0x5f || regs[code[thunk] - 0x58] == NULL) return 0;
+    reg = code[thunk] - 0x58;
+
+    if (code[thunk + 1] == 0xc3) release = 0;
+    else if (code[thunk + 1] == 0xc2 && size - thunk >= 4) release = code[thunk + 2] | (code[thunk + 3] << 8);
+    else return 0;
+
+    *data_ofs = wrapper + 5;
+    SR_get_label(cLabel, section[Entry].start + wrapper + 5);
+    if (release == 0) return sprintf(dst, "mov %s, %s", regs[reg], cLabel);
+    return sprintf(dst, "mov %s, %s\nadd esp, esp, %u", regs[reg], cLabel, release);
+}
+
 int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
 {
     output_data *output;
@@ -400,6 +435,35 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
         switch (ud_obj.mnemonic)
         {
             case UD_Icall:
+                if (!platform_dos &&
+                    fixup == NULL &&
+                    ud_obj.operand[0].type == UD_OP_JIMM &&
+                    ud_obj.operand[0].size == 32
+                   )
+                {
+                    uint32_t address = ud_obj.operand[0].lval.sdword + (uint32_t) ud_obj.pc;
+                    uint_fast32_t data_ofs;
+
+                    if (SR_disassemble_find_proc(Entry, address) == NULL &&
+                        SR_disassemble_pc_get(Entry, address, cResult, &data_ofs))
+                    {
+                        replace_data *replace;
+
+                        // the same as an entry of instruction_replacements.sci; the table gets its label from it
+                        replace = section_replace_list_Insert(Entry, offset, cResult, decoded_length, 0);
+                        if (replace == NULL) return 4;
+                        replace->table_ofs = data_ofs;
+                        output->str = strdup(cResult);
+
+                        bound = section_bound_list_Insert(Entry, offset);
+                        if (bound != NULL) bound->begin = 1;
+                        bound = section_bound_list_Insert(Entry, offset + decoded_length);
+                        if (bound != NULL) bound->begin = 1;
+
+                        break;
+                    }
+                }
+
                 bound = section_bound_list_Insert(Entry, offset);
                 if (bound != NULL) bound->end = 1;
 
@@ -1480,6 +1544,20 @@ int SR_disassemble_offset_win32(unsigned int Entry, uint_fast32_t offset)
                                 {
                                     extrn->is_used = 1;
                                     sprintf(cResult, "mov %s, %s", SR_ud_reg_name(ud_obj.operand[0].base), extrn->proc);
+                                    output->str = strdup(cResult);
+                                }
+                                else if (ud_obj.mnemonic == UD_Icmp &&
+                                         ud_obj.operand[0].type == UD_OP_MEM &&
+                                         ud_obj.operand[0].base == UD_NONE &&
+                                         ud_obj.operand[0].index == UD_NONE &&
+                                         ud_obj.operand[0].size == 32 &&
+                                         ud_obj.operand[1].type == UD_OP_IMM &&
+                                         fixup2 == NULL
+                                        )
+                                {
+                                    // is the import there (Watcom's C library)
+                                    extrn->is_used = 1;
+                                    sprintf(cResult, "cmp %s, 0x%x", extrn->proc, (unsigned int)((ud_obj.operand[1].size == 8)?ud_obj.operand[1].lval.sbyte:ud_obj.operand[1].lval.sdword));
                                     output->str = strdup(cResult);
                                 }
                                 else

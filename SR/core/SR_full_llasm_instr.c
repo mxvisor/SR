@@ -4320,7 +4320,22 @@ int SR_disassemble_llasm_instruction(unsigned int Entry, output_data *output, ui
                 }
                 else if (ud_obj.operand[0].type == UD_OP_MEM)
                 {
-                    if (ud_obj.operand[0].size == 32)
+                    if (extrn[0] != NULL && extrn[0]->is_import)
+                    {
+                        // cmp dword [import], imm: the slot of the import table holds the address of the
+                        // import (the disassembler lets only this form through)
+                        int32_t value;
+
+                        value = (int32_t) SR_disassemble_get_value(&(ud_obj.operand[1]), SIGN_EXTEND);
+
+                        OUTPUT_PARAMSTRING("mov tmp1, %s\n", extrn[0]->proc);
+
+                        if (SR_llasm_helper_add_32(ud_obj.mnemonic, LR_TMP2, LR_TMP1, LR_NONE, value))
+                        {
+                            flags_write = flags_to_write;
+                        }
+                    }
+                    else if (ud_obj.operand[0].size == 32)
                     {
                         if (ud_obj.operand[1].type == UD_OP_REG)
                         {

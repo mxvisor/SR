@@ -120,6 +120,7 @@ typedef struct _replace_data_ {
     uint_fast32_t ofs;          // instructions offset
     uint_fast32_t length;       // instructions length (bytes)
     int           empty;        // replacement code is empty ?
+    uint_fast32_t table_ofs;    // the table a PC-get call loads the address of: must stay data (0: another replacement)
     char          instr[1];     // replacement code
 } replace_data;
 
