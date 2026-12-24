@@ -528,6 +528,7 @@ replace_data *section_replace_list_Insert(unsigned int SecNum, Word_t Index, con
     replace->ofs = static_cast<uint_fast32_t>(Index);
     replace->length = instr_len;
     replace->empty = instr_empty;
+    replace->table_ofs = 0;
     strcpy(replace->instr, instr);
 
     replace_value = reinterpret_cast<replace_data **>(OMap_Ins(&section[SecNum].replace_list, Index));
